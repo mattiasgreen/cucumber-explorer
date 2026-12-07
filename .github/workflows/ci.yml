@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Ring 0a–3 Verification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ring 0a–2 (check, pitest, explorerDist, publishToMavenLocal)
+        run: ./gradlew check :cucumber-explorer:pitest :examples:explorerDist publishToMavenLocal --no-daemon
+
+      - name: Install Playwright Chromium
+        run: npx --yes playwright@1.51.0 install --with-deps chromium
+
+      - name: Ring 3 (Playwright E2E, WCAG, perf/leak)
+        run: ./gradlew :examples:e2eTest --no-daemon

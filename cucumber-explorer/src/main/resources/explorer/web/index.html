@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cucumber Explorer</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-name">Cucumber Explorer</span>
+      <span class="brand-subtitle">Exploratory Gherkin Slice Workbench</span>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="btn" id="copyUrlBtn" data-testid="copy-url-btn">Copy Shareable URL</button>
+    </div>
+  </header>
+
+  <div class="error-banner" id="errorBanner" role="alert" data-testid="error-banner" hidden>
+    <span id="errorBannerText"></span>
+    <button type="button" class="btn btn-subtle" id="dismissBannerBtn" data-testid="dismiss-banner-btn" aria-label="Dismiss error">Dismiss</button>
+  </div>
+
+  <main class="workbench">
+    <aside class="pane pane-catalog" aria-label="Feature Catalog">
+      <div class="pane-heading-row">
+        <h2 class="pane-heading">Feature Catalog</h2>
+        <span class="catalog-count" id="catalogCount" data-testid="catalog-count"></span>
+      </div>
+      <div class="search-wrap">
+        <label class="sr-only" for="catalogSearch">Search features, scenarios, or tags</label>
+        <input type="search"
+          id="catalogSearch"
+          class="text-input"
+          placeholder="Search scenarios or @tags..."
+          autocomplete="off"
+          data-testid="catalog-search">
+      </div>
+      <div id="parseErrorsBox"></div>
+      <div id="catalogList" data-testid="catalog-list">Loading feature catalog...</div>
+    </aside>
+
+    <section class="pane pane-scenario" aria-label="Scenario and Slice">
+      <div id="scenarioHeader" data-testid="scenario-header"></div>
+      <div id="examplePicker"></div>
+
+      <div class="card">
+        <h2 class="card-heading">Steps — Select Stop Boundary (Slice 1..N)</h2>
+        <div id="stepsList" data-testid="steps-list"></div>
+      </div>
+
+      <details class="card slice-details" data-testid="slice-preview-details">
+        <summary class="details-summary">Synthesized In-Memory .feature Slice</summary>
+        <pre class="slice-preview" id="slicePreview" data-testid="slice-preview"></pre>
+      </details>
+    </section>
+
+    <section class="pane pane-controls" aria-label="Run Parameters and Handoff">
+      <div class="card">
+        <h2 class="card-heading">Profiles</h2>
+        <div class="profile-bar" id="profileBar" data-testid="profile-bar"></div>
+
+        <h2 class="card-heading">Run Parameters</h2>
+        <div id="paramsForm" data-testid="params-form"></div>
+
+        <div class="run-controls-bar">
+          <label class="teardown-label">
+            <input type="checkbox" id="teardownToggle" data-testid="teardown-toggle">
+            <span>Run Teardown (<code>@After</code>)</span>
+          </label>
+          <div class="run-btn-group">
+            <button type="button" class="btn btn-danger" id="cancelBtn" data-testid="cancel-run-btn" hidden>Cancel Run</button>
+            <button type="button" class="btn btn-primary" id="runBtn" data-testid="run-slice-btn" disabled>Run Slice</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="handoffCard" data-testid="handoff-card" hidden>
+        <h2 class="card-heading">Handoff Card</h2>
+        <div id="runBanner"></div>
+        <div id="artifactsList" data-testid="artifacts-list"></div>
+      </div>
+
+      <details class="card logs-details" id="logsPanel" data-testid="logs-panel" open hidden>
+        <summary class="details-summary">
+          Run Logs (<span id="logsCount" data-testid="logs-count">0</span>)
+        </summary>
+        <div class="logs-list" id="logsList" data-testid="logs-list"></div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span class="version-badge" id="versionBadge" data-testid="version-badge">cucumber-explorer</span>
+    <button type="button"
+      class="btn btn-subtle"
+      id="copyDiagnosticsBtn"
+      data-testid="copy-diagnostics-btn">Copy Anonymized Diagnostic Report</button>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" data-testid="toast"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

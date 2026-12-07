@@ -1,0 +1,12 @@
+.scratch/
+.gradle/
+build/
+**/build/
+.env
+.env.local
+.idea/
+*.iml
+.vscode/
+out/
+.DS_Store
+Thumbs.db

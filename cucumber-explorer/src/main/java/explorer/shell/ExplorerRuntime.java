@@ -1,0 +1,257 @@
+package explorer.shell;
+
+import explorer.api.RunContext;
+import explorer.core.catalog.BuiltSlice;
+import explorer.core.run.ActiveRuns;
+import explorer.core.run.RunEvent;
+import explorer.core.run.RunExecutionOutcome;
+import explorer.core.run.RunMetadata;
+import explorer.core.run.RunPreparation;
+import explorer.core.run.RunRejection;
+import explorer.core.run.RunRequest;
+import explorer.core.run.RunState;
+import explorer.core.run.RunStateMachine;
+import explorer.core.run.RunSubmission;
+import explorer.core.run.RuntimeConfig;
+import explorer.core.telemetry.MetricSample;
+import explorer.core.telemetry.RunTelemetryEvent;
+import explorer.core.telemetry.TraceContext;
+import explorer.shell.ports.ClockPort;
+import explorer.shell.ports.CucumberRunnerPort;
+import explorer.shell.ports.TelemetryPort;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/**
+ * Humble Imperative Shell coordinator for exploratory Runs.
+ * Enforces {@code maxConcurrentRuns}, validates Slices and Run Parameters upfront,
+ * drives the pure {@link RunStateMachine}, supports clean cancellation, and emits
+ * Wide Structured Events + RED/USE metrics via {@link TelemetryPort}.
+ */
+public final class ExplorerRuntime {
+
+    private final CatalogLoader catalogLoader;
+    private final CucumberRunnerPort cucumberRunner;
+    private final ClockPort clock;
+    private final TelemetryPort telemetry;
+    private final RuntimeConfig config;
+    private final AtomicReference<ActiveRuns> activeRuns;
+
+    public ExplorerRuntime(
+            CatalogLoader catalogLoader,
+            CucumberRunnerPort cucumberRunner,
+            ClockPort clock,
+            TelemetryPort telemetry,
+            RuntimeConfig config) {
+        this.catalogLoader = Objects.requireNonNull(catalogLoader, "catalogLoader");
+        this.cucumberRunner = Objects.requireNonNull(cucumberRunner, "cucumberRunner");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
+        this.config = Objects.requireNonNull(config, "config");
+        this.activeRuns = new AtomicReference<>(ActiveRuns.empty());
+    }
+
+    public RunSubmission startRun(RunRequest request, Consumer<RunEvent> eventSink) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(eventSink, "eventSink");
+
+        TraceContext trace = newTraceContext();
+        RunPreparation prepared = RunPreparation.prepare(catalogLoader.loadCatalog(), request, config);
+        if (prepared instanceof RunPreparation.Rejected rejected) {
+            return rejectRun(request, trace, rejected.rejection());
+        }
+        RunPreparation.Ready ready = (RunPreparation.Ready) prepared;
+
+        String runId = UUID.randomUUID().toString();
+        CancelLatch latch = new CancelLatch();
+        Optional<RunRejection> saturation = tryReserveSlot(runId, latch::cancel);
+        if (saturation.isPresent()) {
+            return rejectRun(request, trace, saturation.get());
+        }
+
+        launchWorker(runId, trace, request, ready, latch, eventSink);
+        return new RunSubmission.Accepted(runId, trace.toTraceparent());
+    }
+
+    public boolean cancel(String runId) {
+        Objects.requireNonNull(runId, "runId");
+        Optional<Runnable> handle = currentRuns().cancelHandle(runId);
+        if (handle.isEmpty()) {
+            return false;
+        }
+        handle.get().run();
+        return true;
+    }
+
+    public Optional<RunState> stateOf(String runId) {
+        Objects.requireNonNull(runId, "runId");
+        return currentRuns().stateOf(runId);
+    }
+
+    public int activeRunCount() {
+        return currentRuns().activeCount();
+    }
+
+    private ActiveRuns currentRuns() {
+        return Objects.requireNonNull(activeRuns.get(), "activeRuns");
+    }
+
+    private Optional<RunRejection> tryReserveSlot(String runId, Runnable cancelHandle) {
+        while (true) {
+            ActiveRuns current = currentRuns();
+            if (current.isSaturated(config.maxConcurrentRuns())) {
+                return Optional.of(new RunRejection.Saturated(current.activeCount(), config.maxConcurrentRuns()));
+            }
+            ActiveRuns next = current.reserve(runId, cancelHandle);
+            if (activeRuns.compareAndSet(current, next)) {
+                return Optional.empty();
+            }
+        }
+    }
+
+    private void launchWorker(
+            String runId,
+            TraceContext trace,
+            RunRequest request,
+            RunPreparation.Ready ready,
+            CancelLatch latch,
+            Consumer<RunEvent> eventSink) {
+        BuiltSlice slice = ready.slice();
+        RunMetadata metadata = new RunMetadata(
+                runId,
+                trace.toTraceparent(),
+                slice.descriptor().featureUri(),
+                slice.descriptor().scenarioName(),
+                slice.descriptor().activeSteps().size(),
+                request.teardownEnabled());
+        Thread.ofVirtual()
+                .name("explorer-run-" + runId)
+                .start(() -> executeRun(metadata, ready, latch, eventSink));
+    }
+
+    private void executeRun(
+            RunMetadata metadata,
+            RunPreparation.Ready ready,
+            CancelLatch latch,
+            Consumer<RunEvent> downstreamSink) {
+        latch.attachCurrentThread();
+        Object sinkLock = new Object();
+        Consumer<RunEvent> orderedSink = event -> dispatchEvent(metadata.runId(), event, sinkLock, downstreamSink);
+        RunContext runContext = RunContext.create(
+                metadata.teardownEnabled(),
+                ready.resolvedParams(),
+                (level, logger, msg) ->
+                        orderedSink.accept(new RunEvent.LogLine(metadata.runId(), level, logger, msg, clock.now())));
+
+        orderedSink.accept(metadata.toStartedEvent(clock.now()));
+
+        RunExecutionOutcome outcome = invokeRunner(metadata.runId(), ready.slice(), runContext, latch, orderedSink);
+        RunEvent terminal = buildTerminalEvent(metadata.runId(), outcome, latch, runContext);
+        ActiveRuns after = completeRun(metadata.runId(), terminal, sinkLock, downstreamSink);
+        emitCompletionTelemetry(metadata, after);
+    }
+
+    private RunExecutionOutcome invokeRunner(
+            String runId,
+            BuiltSlice slice,
+            RunContext runContext,
+            CancelLatch latch,
+            Consumer<RunEvent> orderedSink) {
+        if (latch.isCancelled()) {
+            return RunExecutionOutcome.cancelledOutcome("Cancelled before execution");
+        }
+        try {
+            return cucumberRunner.execute(runId, slice, runContext, config.gluePaths(), orderedSink);
+        } catch (RuntimeException ex) {
+            if (latch.isCancelled() || Thread.currentThread().isInterrupted()) {
+                return RunExecutionOutcome.cancelledOutcome("Run cancelled");
+            }
+            String message = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            return RunExecutionOutcome.failedOutcome(message);
+        }
+    }
+
+    private RunEvent buildTerminalEvent(
+            String runId, RunExecutionOutcome outcome, CancelLatch latch, RunContext runContext) {
+        if (outcome.cancelled() || latch.isCancelled()) {
+            String reason = outcome.errorMessage().isEmpty() ? "Run cancelled" : outcome.errorMessage();
+            return new RunEvent.RunCancelled(runId, reason, runContext.artifacts(), clock.now());
+        }
+        return new RunEvent.RunFinished(
+                runId, outcome.passed(), outcome.errorMessage(), runContext.artifacts(), clock.now());
+    }
+
+    private void dispatchEvent(String runId, RunEvent event, Object sinkLock, Consumer<RunEvent> downstreamSink) {
+        synchronized (sinkLock) {
+            activeRuns.updateAndGet(current -> current.applyEvent(runId, event));
+            downstreamSink.accept(event);
+        }
+    }
+
+    private ActiveRuns completeRun(
+            String runId, RunEvent terminalEvent, Object sinkLock, Consumer<RunEvent> downstreamSink) {
+        synchronized (sinkLock) {
+            ActiveRuns after = activeRuns.updateAndGet(current -> current.complete(runId, terminalEvent));
+            downstreamSink.accept(terminalEvent);
+            return after;
+        }
+    }
+
+    private void emitCompletionTelemetry(RunMetadata metadata, ActiveRuns after) {
+        RunState terminalState = after.stateOf(metadata.runId()).orElse(RunState.Idle.INSTANCE);
+        RunTelemetryEvent wide = RunStateMachine.buildCompletionTelemetry(
+                metadata, terminalState, after.activeCount(), config.maxConcurrentRuns());
+        emitTelemetry(wide);
+    }
+
+    private RunSubmission rejectRun(RunRequest request, TraceContext trace, RunRejection rejection) {
+        RunTelemetryEvent wide = RunStateMachine.buildRejectionTelemetry(
+                request,
+                trace.toTraceparent(),
+                rejection,
+                currentRuns().activeCount(),
+                config.maxConcurrentRuns(),
+                clock.now());
+        emitTelemetry(wide);
+        return new RunSubmission.Rejected(rejection);
+    }
+
+    private void emitTelemetry(RunTelemetryEvent wide) {
+        telemetry.emitWideEvent(wide);
+        for (MetricSample sample : wide.toRedUseMetrics()) {
+            telemetry.recordMetric(sample);
+        }
+    }
+
+    private static TraceContext newTraceContext() {
+        return TraceContext.fromUuids(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+    }
+
+    private static final class CancelLatch {
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicReference<Thread> workerThread = new AtomicReference<>();
+
+        void attachCurrentThread() {
+            workerThread.set(Thread.currentThread());
+            if (cancelled.get()) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        void cancel() {
+            cancelled.set(true);
+            Thread thread = workerThread.get();
+            if (thread != null) {
+                thread.interrupt();
+            }
+        }
+
+        boolean isCancelled() {
+            return cancelled.get();
+        }
+    }
+}
