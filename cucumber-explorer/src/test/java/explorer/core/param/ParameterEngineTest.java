@@ -445,6 +445,29 @@ class ParameterEngineTest {
         assertThrows(IllegalArgumentException.class, () -> new ValidationOutcome.Invalid(Map.of()));
     }
 
+    @Test
+    void prepareTeardownParametersWrapsDeclaredSecretsAndPreservesDynamicParams() {
+        List<ParameterResolver> resolvers = List.of(
+                RunParameter.string("customerId").global(),
+                RunParameter.secret("apiToken").global());
+        List<String> mutableList = new java.util.ArrayList<>(List.of("a", "b"));
+        Map<String, Object> submitted = new LinkedHashMap<>();
+        submitted.put("customerId", "CUST-10");
+        submitted.put("apiToken", "super-secret-val");
+        submitted.put("childId.Freja", "DEP-99");
+        submitted.put("tags", mutableList);
+
+        Map<String, Object> prepared = ParameterEngine.prepareTeardownParameters(
+                List.of(sliceWithSteps(List.of())), resolvers, submitted);
+
+        assertEquals("CUST-10", prepared.get("customerId"));
+        assertEquals("DEP-99", prepared.get("childId.Freja"));
+        assertEquals(List.of("a", "b"), prepared.get("tags"));
+        Secret<?> wrapped = assertInstanceOf(Secret.class, prepared.get("apiToken"));
+        assertEquals("[REDACTED]", wrapped.toString());
+        assertEquals("super-secret-val", wrapped.reveal());
+    }
+
     private static Map<String, ParameterVisibility> visibilityMap(ParameterProjection projection) {
         Map<String, ParameterVisibility> map = new LinkedHashMap<>();
         for (ProjectedParameter param : projection.parameters()) {

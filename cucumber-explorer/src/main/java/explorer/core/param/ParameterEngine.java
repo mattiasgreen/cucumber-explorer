@@ -8,11 +8,13 @@ import explorer.api.Secret;
 import explorer.api.SliceDescriptor;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Pure stateless Functional Core engine for resolving, projecting, overlaying Profiles onto,
@@ -135,6 +137,49 @@ public final class ParameterEngine {
             return new ValidationOutcome.Valid(runValues);
         }
         return new ValidationOutcome.Invalid(fieldErrors);
+    }
+
+    /**
+     * Prepares submitted parameters for stateless on-demand Teardown: wraps any parameter declared
+     * as {@link RunParameter.Type#SECRET} by any resolver across {@code probeSlices} in
+     * {@link Secret}, while preserving all other submitted parameters as immutable values.
+     */
+    public static Map<String, Object> prepareTeardownParameters(
+            List<SliceDescriptor> probeSlices,
+            List<ParameterResolver> resolvers,
+            Map<String, Object> submittedValues) {
+        Objects.requireNonNull(probeSlices, "probeSlices");
+        Objects.requireNonNull(resolvers, "resolvers");
+        Objects.requireNonNull(submittedValues, "submittedValues");
+
+        Set<String> secretNames = collectSecretParameterNames(probeSlices, resolvers);
+        Map<String, Object> prepared = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : submittedValues.entrySet()) {
+            String key = Objects.requireNonNull(entry.getKey(), "submittedValues key");
+            Object raw = Objects.requireNonNull(entry.getValue(), "submittedValues value for " + key);
+            if (secretNames.contains(key)) {
+                ParameterValueValidator.wrapSecret(raw).ifPresent(secret -> prepared.put(key, secret));
+            } else {
+                prepared.put(key, ParameterValueValidator.copyIfList(raw));
+            }
+        }
+        return Collections.unmodifiableMap(prepared);
+    }
+
+    private static Set<String> collectSecretParameterNames(
+            List<SliceDescriptor> probeSlices, List<ParameterResolver> resolvers) {
+        Set<String> secretNames = new HashSet<>();
+        for (SliceDescriptor slice : probeSlices) {
+            for (ParameterResolver resolver : resolvers) {
+                List<RunParameter> params = Objects.requireNonNull(resolver.resolve(slice), "resolver result");
+                for (RunParameter param : params) {
+                    if (param.type() == RunParameter.Type.SECRET) {
+                        secretNames.add(param.name());
+                    }
+                }
+            }
+        }
+        return secretNames;
     }
 
     private static Map<String, RunParameter> resolveUnique(

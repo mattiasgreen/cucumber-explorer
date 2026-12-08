@@ -84,6 +84,7 @@ class ExplorerPerfAndLeakE2eTest {
             }
 
             // Return to baseline scenario and collect GC before recording baseline metrics.
+            clearRecentRunsIfPresent(page);
             selectScenario(page, "Basic greeting workflow");
             cdp.send("HeapProfiler.collectGarbage");
             int baselineDomNodes = countDomNodes(page);
@@ -118,6 +119,7 @@ class ExplorerPerfAndLeakE2eTest {
             }
 
             // Return to exact baseline view and force GC.
+            clearRecentRunsIfPresent(page);
             selectScenario(page, "Basic greeting workflow");
             cdp.send("HeapProfiler.collectGarbage");
 
@@ -167,6 +169,13 @@ class ExplorerPerfAndLeakE2eTest {
         if (executeSseRun) {
             page.getByTestId("run-slice-btn").click();
             assertThat(page.getByTestId("run-banner")).containsText("PASSED");
+        }
+    }
+
+    private static void clearRecentRunsIfPresent(Page page) {
+        if (page.getByTestId("recent-clear-btn").isVisible()) {
+            page.getByTestId("recent-clear-btn").click();
+            assertThat(page.getByTestId("recent-runs-count")).hasText("0");
         }
     }
 

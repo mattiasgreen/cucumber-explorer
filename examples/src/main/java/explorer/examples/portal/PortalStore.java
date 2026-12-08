@@ -5,8 +5,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 /**
  * Thread-safe in-memory state store for the self-contained examples API and HTML portal.
@@ -297,5 +299,37 @@ public final class PortalStore {
         }
         ClaimRecord claim = claims.computeIfPresent(id, (key, existing) -> existing.markTornDown(meta));
         return claim != null;
+    }
+
+    public record TeardownCounts(int removedLoans, int removedClaims) {}
+
+    public TeardownCounts teardownByIdentities(Set<String> identities) {
+        Set<String> normalized = identities.stream()
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toSet());
+        if (normalized.isEmpty()) {
+            return new TeardownCounts(0, 0);
+        }
+        int removedLoans = 0;
+        for (LoanRecord loan : List.copyOf(loans.values())) {
+            boolean matches = normalized.contains(loan.primaryCustomerId())
+                    || normalized.contains(loan.spouseCustomerId());
+            if (matches && loans.remove(loan.id(), loan)) {
+                removedLoans++;
+            }
+        }
+        int removedClaims = 0;
+        for (ClaimRecord claim : List.copyOf(claims.values())) {
+            boolean childMatch = claim.children().stream()
+                    .anyMatch(child -> normalized.contains(child.childId()));
+            boolean matches = normalized.contains(claim.policyholderId())
+                    || normalized.contains(claim.spouseCustomerId())
+                    || childMatch;
+            if (matches && claims.remove(claim.id(), claim)) {
+                removedClaims++;
+            }
+        }
+        return new TeardownCounts(removedLoans, removedClaims);
     }
 }

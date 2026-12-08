@@ -5,6 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { initialModel } from '../../main/resources/explorer/web/ui/core/model.js';
+import {
+  MAX_RECENT_RUNS,
+  parseRecentRuns,
+  serializeRecentRuns,
+} from '../../main/resources/explorer/web/ui/core/recent-runs.js';
 import { formatUrl, parseUrl } from '../../main/resources/explorer/web/ui/core/router.js';
 import { step } from '../../main/resources/explorer/web/ui/core/update.js';
 import {
@@ -431,4 +436,141 @@ test('START_RUN submits only parameters resolved in the active slice preview', (
   const submitted = startEff.payload.body.paramValues;
   assert.equal(submitted['env'], 'dev');
   assert.equal(submitted['staleFromOtherScenario'], undefined);
+});
+
+test('parseRecentRuns recovers cleanly from corrupt JSON, wrong schemaVersion, and caps at 20 entries', () => {
+  assert.deepEqual(parseRecentRuns(null), []);
+  assert.deepEqual(parseRecentRuns(''), []);
+  assert.deepEqual(parseRecentRuns('{not valid json'), []);
+  assert.deepEqual(parseRecentRuns('{"schemaVersion":99,"entries":[]}'), []);
+  assert.deepEqual(parseRecentRuns('{"schemaVersion":1,"entries":"bad"}'), []);
+
+  const entries = [];
+  for (let i = 0; i < 25; i++) {
+    entries.push({
+      id: `run-${i}`,
+      timestamp: `2026-04-01T12:00:${String(i).padStart(2, '0')}Z`,
+      featureUri: 'features/orders.feature',
+      scenarioIndex: 0,
+      scenarioName: `Scenario ${i}`,
+      exampleIndex: 0,
+      stopAtStep: 2,
+      status: 'PASSED',
+      paramValues: { env: 'qa', apiToken: 'SECRET_SHOULD_BE_STRIPPED' },
+      artifacts: [{ label: 'Portal', kind: 'LINK', value: '', url: 'http://127.0.0.1/portal/1' }],
+    });
+  }
+
+  const raw = serializeRecentRuns(entries, ['apiToken']);
+  assert.ok(!raw.includes('apiToken'), 'Serialized Recent Runs must exclude SECRET parameter key');
+  assert.ok(!raw.includes('SECRET_SHOULD_BE_STRIPPED'), 'Serialized Recent Runs must exclude SECRET value');
+
+  const parsed = parseRecentRuns(raw);
+  assert.equal(parsed.length, MAX_RECENT_RUNS);
+  assert.equal(parsed[0].id, 'run-0');
+  assert.equal(parsed[19].id, 'run-19');
+  assert.equal(parsed[0].paramValues['env'], 'qa');
+  assert.equal(parsed[0].paramValues['apiToken'], undefined);
+});
+
+test('Teardown dialog statechart gates on teardownSupported, excludes SECRET from modal display, and handles outcomes', () => {
+  const unsupportedCatalog = { ...sampleCatalog(), teardownSupported: false };
+  let res = step(initialModel(), { type: 'CATALOG_LOADED', data: unsupportedCatalog });
+  assert.equal(viewModel(res.state).teardownSupported, false);
+  res = step(res.state, { type: 'OPEN_TEARDOWN_MODAL' });
+  assert.equal(res.state.teardownModal, null);
+
+  const supportedCatalog = { ...sampleCatalog(), teardownSupported: true };
+  res = step(res.state, { type: 'CATALOG_LOADED', data: supportedCatalog });
+  res = step(res.state, { type: 'PREVIEW_LOADED', data: samplePreview() });
+  res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'apiToken', value: 'TOP_SECRET', refreshPreview: false });
+  res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'env', value: 'staging', refreshPreview: false });
+  assert.equal(viewModel(res.state).teardownSupported, true);
+
+  // Open modal -> displays non-secret params, excludes apiToken from displayEntries
+  res = step(res.state, { type: 'OPEN_TEARDOWN_MODAL' });
+  assert.ok(res.state.teardownModal !== null);
+  assert.ok(res.state.teardownModal.displayEntries.some((e) => e.key === 'env' && e.value === 'staging'));
+  assert.ok(res.state.teardownModal.displayEntries.every((e) => e.key !== 'apiToken'));
+
+  // Cancel destroys Bucket 4 modal state
+  res = step(res.state, { type: 'CLOSE_TEARDOWN_MODAL' });
+  assert.equal(res.state.teardownModal, null);
+
+  // Re-open and confirm -> closes modal, transitions to running, emits POST_TEARDOWN
+  res = step(res.state, { type: 'OPEN_TEARDOWN_MODAL' });
+  res = step(res.state, { type: 'CONFIRM_TEARDOWN' });
+  assert.equal(res.state.teardownModal, null);
+  assert.equal(res.state.teardownOutcome.kind, 'running');
+  assert.equal(viewModel(res.state).canTeardownNow, false);
+  const postEff = res.effects.find((e) => e.type === 'POST_TEARDOWN');
+  assert.ok(postEff);
+  assert.equal(postEff.payload.paramValues['env'], 'staging');
+
+  // Succeeded outcome updates artifacts and logs
+  res = step(res.state, {
+    type: 'TEARDOWN_SUCCEEDED',
+    data: {
+      status: 'SUCCEEDED',
+      artifacts: [{ label: 'Teardown Summary', kind: 'VALUE', value: 'Removed 2 claims' }],
+      logs: [{ timestamp: '2026-04-01T12:00:00Z', level: 'INFO', logger: 'teardown', message: 'Cleaned' }],
+      error: '',
+    },
+  });
+  assert.equal(res.state.teardownOutcome.kind, 'succeeded');
+  assert.equal(res.state.teardownOutcome.artifacts[0].value, 'Removed 2 claims');
+  assert.equal(res.state.teardownOutcome.logs.length, 1);
+  assert.equal(viewModel(res.state).canTeardownNow, true);
+
+  // Failed outcome captures error
+  res = step(res.state, { type: 'TEARDOWN_FAILED', error: 'HTTP 503' });
+  assert.equal(res.state.teardownOutcome.kind, 'failed');
+  assert.equal(res.state.teardownOutcome.error, 'HTTP 503');
+});
+
+test('Completed run records Recent Run without SECRET, supports Load, Teardown, and Clear', () => {
+  const supportedCatalog = { ...sampleCatalog(), teardownSupported: true };
+  let res = step(initialModel(), { type: 'CATALOG_LOADED', data: supportedCatalog });
+  res = step(res.state, { type: 'PREVIEW_LOADED', data: samplePreview() });
+  res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'env', value: 'staging', refreshPreview: false });
+  res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'apiToken', value: 'DO_NOT_PERSIST', refreshPreview: false });
+  res = step(res.state, { type: 'SET_STOP_STEP', stepIndex: 2 });
+  res = step(res.state, { type: 'START_RUN' });
+  res = step(res.state, {
+    type: 'SSE_EVENT',
+    eventName: 'run_finished',
+    payload: {
+      runId: 'run-rec-1',
+      passed: true,
+      errorMessage: '',
+      timestamp: '2026-04-01T12:00:00Z',
+      artifacts: [{ label: 'Portal', kind: 'LINK', url: 'http://127.0.0.1/portal/1' }],
+    },
+  });
+
+  assert.equal(res.state.recentRuns.length, 1);
+  assert.equal(res.state.recentRuns[0].id, 'run-rec-1');
+  assert.equal(res.state.recentRuns[0].stopAtStep, 2);
+  assert.equal(res.state.recentRuns[0].paramValues['env'], 'staging');
+  assert.equal(res.state.recentRuns[0].paramValues['apiToken'], undefined);
+  assert.ok(res.effects.some((e) => e.type === 'SAVE_RECENT_RUNS'));
+
+  // Switch scenario, then LOAD_RECENT_RUN restores scenario, stopAtStep, and non-secret params
+  res = step(res.state, { type: 'SELECT_SCENARIO', featureUri: 'features/orders.feature', scenarioIndex: 1 });
+  res = step(res.state, { type: 'LOAD_RECENT_RUN', id: 'run-rec-1' });
+  assert.equal(res.state.scenarioIndex, 0);
+  assert.equal(res.state.stopAtStep, 2);
+  assert.equal(res.state.paramValues['env'], 'staging');
+  assert.ok(res.effects.some((e) => e.type === 'FETCH_PREVIEW'));
+
+  // TEARDOWN_RECENT_RUN opens confirmation modal with that run's params
+  res = step(res.state, { type: 'TEARDOWN_RECENT_RUN', id: 'run-rec-1' });
+  assert.ok(res.state.teardownModal !== null);
+  assert.ok(res.state.teardownModal.sourceLabel.includes('Slice 1..2'));
+  assert.equal(res.state.teardownModal.params['env'], 'staging');
+
+  // CLEAR_RECENT_RUNS empties history and persists []
+  res = step(res.state, { type: 'CLEAR_RECENT_RUNS' });
+  assert.equal(res.state.recentRuns.length, 0);
+  assert.ok(res.effects.some((e) => e.type === 'SAVE_RECENT_RUNS'));
 });

@@ -18,4 +18,8 @@ public record RouterConfig(
         Objects.requireNonNull(runtimeInfo, "runtimeInfo");
         Objects.requireNonNull(securityPolicy, "securityPolicy");
     }
+
+    public boolean teardownSupported() {
+        return runtimeConfig.teardownSupported();
+    }
 }

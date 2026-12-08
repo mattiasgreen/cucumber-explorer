@@ -91,6 +91,25 @@ export async function postCancelRun(runId) {
 }
 
 /**
+ * Invokes stateless on-demand Teardown via POST ./api/teardown.
+ *
+ * @param {!Object<string, *>} paramValues
+ * @return {!Promise<!Object<string, *>>}
+ */
+export async function postTeardown(paramValues) {
+  const resp = await fetch('./api/teardown', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paramValues }),
+  });
+  const parsed = await parseJsonSafe(resp);
+  if (!resp.ok) {
+    throw new Error(String(parsed['error'] || `Teardown failed (HTTP ${resp.status})`));
+  }
+  return parsed;
+}
+
+/**
  * Starts a Run over POST ./api/runs and streams SSE frames via callbacks.
  *
  * @param {!Object<string, *>} body

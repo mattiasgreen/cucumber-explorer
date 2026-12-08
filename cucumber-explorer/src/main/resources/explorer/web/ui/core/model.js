@@ -72,7 +72,8 @@ export let CatalogProfile;
  * @typedef {{
  *   features: !Array<!CatalogFeature>,
  *   parseErrors: !Array<!CatalogParseError>,
- *   profiles: !Array<!CatalogProfile>
+ *   profiles: !Array<!CatalogProfile>,
+ *   teardownSupported: (boolean|undefined)
  * }}
  */
 export let CatalogData;
@@ -188,6 +189,49 @@ export let RouteParams;
 
 /**
  * @typedef {{
+ *   key: string,
+ *   value: string
+ * }}
+ */
+export let ParamDisplayEntry;
+
+/**
+ * @typedef {{
+ *   params: !Object<string, *>,
+ *   displayEntries: !Array<!ParamDisplayEntry>,
+ *   sourceLabel: string
+ * }}
+ */
+export let TeardownModalState;
+
+/**
+ * @typedef {{
+ *   kind: string,
+ *   error: string,
+ *   artifacts: !Array<!ArtifactItem>,
+ *   logs: !Array<!LogEntry>
+ * }}
+ */
+export let TeardownOutcomeState;
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   timestamp: string,
+ *   featureUri: string,
+ *   scenarioIndex: number,
+ *   scenarioName: string,
+ *   exampleIndex: number,
+ *   stopAtStep: number,
+ *   status: string,
+ *   paramValues: !Object<string, *>,
+ *   artifacts: !Array<!ArtifactItem>
+ * }}
+ */
+export let RecentRunEntry;
+
+/**
+ * @typedef {{
  *   catalog: !RemoteData,
  *   version: !RemoteData,
  *   preview: !RemoteData,
@@ -202,6 +246,9 @@ export let RouteParams;
  *   docStringOverrides: !Object<string, string>,
  *   paramValues: !Object<string, *>,
  *   run: !RunLifecycle,
+ *   teardownModal: ?TeardownModalState,
+ *   teardownOutcome: !TeardownOutcomeState,
+ *   recentRuns: !Array<!RecentRunEntry>,
  *   toast: ?string,
  *   clientErrors: !Array<!ClientError>,
  *   activeBannerError: ?string
@@ -280,6 +327,16 @@ export function runningRun(runId) {
   };
 }
 
+/** @return {!TeardownOutcomeState} */
+export function idleTeardownOutcome() {
+  return {
+    kind: 'idle',
+    error: '',
+    artifacts: [],
+    logs: [],
+  };
+}
+
 /** @return {!Model} */
 export function initialModel() {
   return {
@@ -297,6 +354,9 @@ export function initialModel() {
     docStringOverrides: {},
     paramValues: {},
     run: idleRun(),
+    teardownModal: null,
+    teardownOutcome: idleTeardownOutcome(),
+    recentRuns: [],
     toast: null,
     clientErrors: [],
     activeBannerError: null,

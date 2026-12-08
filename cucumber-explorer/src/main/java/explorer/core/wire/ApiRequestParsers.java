@@ -96,6 +96,18 @@ final class ApiRequestParsers {
                 teardownEnabled));
     }
 
+    static ApiPayloads.TeardownParseOutcome parseTeardownRequest(String rawBody) {
+        Optional<JsonObject> rootOpt = parseJsonObject(rawBody);
+        if (rootOpt.isEmpty()) {
+            return new ApiPayloads.TeardownParseOutcome.Invalid("Request body must be a valid JSON object");
+        }
+        Optional<Map<String, Object>> paramValuesOpt = parseParamValues(rootOpt.get());
+        if (paramValuesOpt.isEmpty()) {
+            return new ApiPayloads.TeardownParseOutcome.Invalid("paramValues must be a JSON object");
+        }
+        return new ApiPayloads.TeardownParseOutcome.Parsed(paramValuesOpt.get());
+    }
+
     private static Optional<Integer> resolveRunStopStep(
             JsonObject root, Catalog catalog, String featureUri, int scenarioIndex) {
         if (root.get("stopAtStep").isPresent()) {

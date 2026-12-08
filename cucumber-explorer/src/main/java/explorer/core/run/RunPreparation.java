@@ -1,5 +1,6 @@
 package explorer.core.run;
 
+import explorer.api.SliceDescriptor;
 import explorer.core.catalog.BuiltSlice;
 import explorer.core.catalog.Catalog;
 import explorer.core.catalog.FeatureEntry;
@@ -9,8 +10,10 @@ import explorer.core.catalog.SliceRejection;
 import explorer.core.catalog.SliceSynthesizer;
 import explorer.core.param.ParameterEngine;
 import explorer.core.param.ValidationOutcome;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -62,6 +65,27 @@ public sealed interface RunPreparation permits RunPreparation.Ready, RunPreparat
         }
         ValidationOutcome.Valid valid = (ValidationOutcome.Valid) validation;
         return new Ready(built, valid.resolvedRunValues());
+    }
+
+    static Map<String, Object> prepareTeardownParameters(
+            Catalog catalog, RuntimeConfig config, Map<String, Object> submittedValues) {
+        Objects.requireNonNull(catalog, "catalog");
+        Objects.requireNonNull(config, "config");
+        Objects.requireNonNull(submittedValues, "submittedValues");
+
+        List<SliceDescriptor> probes = new ArrayList<>();
+        probes.add(new SliceDescriptor("", "", "", List.of(), List.of()));
+        for (FeatureEntry feature : catalog.features()) {
+            for (ScenarioEntry scenario : feature.scenarios()) {
+                probes.add(new SliceDescriptor(
+                        feature.uri(),
+                        feature.name(),
+                        scenario.name(),
+                        scenario.effectiveTags(),
+                        scenario.steps()));
+            }
+        }
+        return ParameterEngine.prepareTeardownParameters(probes, config.resolvers(), submittedValues);
     }
 
     private static Optional<FeatureEntry> findFeature(Catalog catalog, String featureUri) {

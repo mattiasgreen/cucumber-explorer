@@ -1,6 +1,8 @@
 package explorer.shell;
 
+import explorer.api.ExplorerContext;
 import explorer.api.RunContext;
+import explorer.api.TeardownCallback;
 import explorer.core.catalog.BuiltSlice;
 import explorer.core.run.ActiveRuns;
 import explorer.core.run.RunEvent;
@@ -13,12 +15,17 @@ import explorer.core.run.RunState;
 import explorer.core.run.RunStateMachine;
 import explorer.core.run.RunSubmission;
 import explorer.core.run.RuntimeConfig;
+import explorer.core.run.TeardownOutcome;
 import explorer.core.telemetry.MetricSample;
 import explorer.core.telemetry.RunTelemetryEvent;
 import explorer.core.telemetry.TraceContext;
 import explorer.shell.ports.ClockPort;
 import explorer.shell.ports.CucumberRunnerPort;
 import explorer.shell.ports.TelemetryPort;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -94,6 +101,34 @@ public final class ExplorerRuntime {
 
     public int activeRunCount() {
         return currentRuns().activeCount();
+    }
+
+    public Optional<TeardownOutcome> runTeardown(Map<String, Object> submittedParams) {
+        Objects.requireNonNull(submittedParams, "submittedParams");
+        Optional<TeardownCallback> callbackOpt = config.teardownCallback();
+        if (callbackOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, Object> prepared = RunPreparation.prepareTeardownParameters(
+                catalogLoader.loadCatalog(), config, submittedParams);
+        return Optional.of(invokeTeardown(callbackOpt.get(), prepared));
+    }
+
+    private TeardownOutcome invokeTeardown(TeardownCallback callback, Map<String, Object> prepared) {
+        List<RunEvent.LogLine> logs = Collections.synchronizedList(new ArrayList<>());
+        RunContext ctx = RunContext.create(
+                true,
+                prepared,
+                (level, logger, msg) -> logs.add(new RunEvent.LogLine("teardown", level, logger, msg, clock.now())));
+        boolean succeeded = true;
+        String error = "";
+        try {
+            ExplorerContext.runWith(ctx, () -> callback.teardown(ctx));
+        } catch (RuntimeException ex) {
+            succeeded = false;
+            error = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+        }
+        return new TeardownOutcome(succeeded, ctx.artifacts(), List.copyOf(logs), error);
     }
 
     private ActiveRuns currentRuns() {

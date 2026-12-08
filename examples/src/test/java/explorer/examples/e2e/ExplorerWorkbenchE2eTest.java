@@ -352,6 +352,101 @@ class ExplorerWorkbenchE2eTest {
         }
     }
 
+    @Test
+    void onDemandStatelessTeardownAndClientOnlyRecentRunsPersistence() throws Exception {
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        try (ExplorerE2eHarness.GuardedSession session = harness.newGuardedSession()) {
+            Page page = session.page();
+            page.navigate(harness.rootUrl());
+            assertThat(page.getByTestId("catalog-count")).hasText("6 / 6");
+            assertThat(page.getByTestId("teardown-now-btn")).isVisible();
+
+            // 1. Run Family travel disruption claim with QA profile and teardownEnabled=false + SECRET apiToken.
+            selectScenario(page, "Family travel disruption claim with 3 children");
+            page.getByTestId("profile-btn-qa-integrated-household-a").click();
+            assertThat(page.getByTestId("param-input-customerId")).hasValue("CUST-QA-1001");
+            String secretToken = "E2E_TEARDOWN_SECRET_DO_NOT_LEAK";
+            page.getByTestId("param-input-apiToken").fill(secretToken);
+            assertThat(page.getByTestId("teardown-toggle")).not().isChecked();
+
+            page.getByTestId("run-slice-btn").click();
+            assertThat(page.getByTestId("run-banner")).containsText("PASSED");
+
+            // Extract created Claim ID and confirm it exists in DummyPortalServer.
+            String artifactsText = page.getByTestId("artifacts-list").textContent();
+            assertNotNull(artifactsText);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("CLM-\\d+").matcher(artifactsText);
+            assertTrue(m.find(), "Expected CLM-* artifact in Handoff Card: " + artifactsText);
+            String claimId = m.group();
+
+            HttpResponse<String> beforeTeardown = http.send(
+                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + claimId))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(beforeTeardown.statusCode() == 200, "Expected claim to exist before teardown");
+
+            // 2. Click Teardown Now -> confirm native <dialog> shows non-secret params and excludes SECRET.
+            page.getByTestId("teardown-now-btn").click();
+            Locator dialog = page.getByTestId("teardown-dialog");
+            assertThat(dialog).isVisible();
+            assertThat(page.getByTestId("teardown-dialog-params")).containsText("CUST-QA-1001");
+            String dialogText = page.getByTestId("teardown-dialog-params").textContent();
+            assertNotNull(dialogText);
+            assertFalse(dialogText.contains(secretToken), "SECRET value must never appear in teardown dialog");
+            assertFalse(dialogText.contains("apiToken"), "SECRET key must never appear in teardown dialog");
+
+            // 3. Confirm teardown -> verify outcome card + claim deleted from DummyPortalServer.
+            page.getByTestId("teardown-confirm-btn").click();
+            assertThat(dialog).not().isVisible();
+            assertThat(page.getByTestId("teardown-outcome-card")).isVisible();
+            assertThat(page.getByTestId("teardown-banner")).containsText("Teardown SUCCEEDED");
+            assertThat(page.getByTestId("teardown-artifacts-list")).containsText("1 claims");
+            assertThat(page.getByTestId("teardown-logs-list")).containsText("On-demand teardown completed");
+
+            HttpResponse<String> afterTeardown = http.send(
+                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + claimId))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(afterTeardown.statusCode() == 404, "Expected claim to be deleted after teardown");
+
+            // 4. Reload page -> verify Recent Runs persisted in localStorage with ZERO SECRET leaked.
+            page.reload();
+            assertThat(page.getByTestId("catalog-count")).hasText("6 / 6");
+            assertThat(page.getByTestId("recent-runs-panel")).isVisible();
+            assertThat(page.getByTestId("recent-runs-count")).hasText("1");
+            assertThat(page.getByTestId("recent-runs-list"))
+                    .containsText("Family travel disruption claim with 3 children");
+
+            String storedJson =
+                    (String) page.evaluate("() => window.localStorage.getItem('cucumber-explorer.recentRuns.v1')");
+            assertNotNull(storedJson);
+            assertTrue(storedJson.contains("CUST-QA-1001"), "Expected non-secret customerId in localStorage");
+            assertFalse(storedJson.contains(secretToken), "SECRET value must never be persisted to localStorage");
+            assertFalse(storedJson.contains("apiToken"), "SECRET key must never be persisted to localStorage");
+
+            // 5. Switch scenario, then click Load from Recent Runs.
+            selectScenario(page, "Basic greeting workflow");
+            page.getByTestId("recent-load-btn").first().click();
+            assertThat(page.getByTestId("scenario-title"))
+                    .hasText("Family travel disruption claim with 3 children");
+            assertThat(page.getByTestId("param-input-customerId")).hasValue("CUST-QA-1001");
+
+            // 6. Trigger Teardown from Recent Runs -> opens <dialog> -> confirm succeeds.
+            page.getByTestId("recent-teardown-btn").first().click();
+            assertThat(dialog).isVisible();
+            assertThat(page.getByTestId("teardown-dialog-params")).containsText("CUST-QA-1001");
+            page.getByTestId("teardown-confirm-btn").click();
+            assertThat(dialog).not().isVisible();
+            assertThat(page.getByTestId("teardown-banner")).containsText("Teardown SUCCEEDED");
+
+            // 7. Clear Recent Runs.
+            page.getByTestId("recent-clear-btn").click();
+            assertThat(page.getByTestId("recent-runs-count")).hasText("0");
+        }
+    }
+
     private static void selectScenario(Page page, String scenarioName) {
         page.locator("button.scenario-item", new Page.LocatorOptions().setHasText(scenarioName))
                 .first()

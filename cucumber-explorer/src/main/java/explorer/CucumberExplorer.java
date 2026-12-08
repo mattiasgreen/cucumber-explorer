@@ -4,6 +4,7 @@ import explorer.api.ParameterResolver;
 import explorer.api.ParameterValidator;
 import explorer.api.Profile;
 import explorer.api.RunParameter;
+import explorer.api.TeardownCallback;
 import explorer.core.common.BuildProvenance;
 import explorer.core.run.RuntimeConfig;
 import explorer.core.wire.HttpSecurityPolicy;
@@ -33,6 +34,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -60,6 +62,7 @@ public final class CucumberExplorer {
         private int maxConcurrentRuns = RuntimeConfig.DEFAULT_MAX_CONCURRENT_RUNS;
         private Duration sseKeepalive = ExplorerHttpServer.DEFAULT_SSE_KEEPALIVE;
         private TelemetryPort telemetry = new StructuredStdoutTelemetry();
+        private Optional<TeardownCallback> teardownCallback = Optional.empty();
         private Map<String, String> env = System.getenv();
 
         private Builder() {}
@@ -168,6 +171,11 @@ public final class CucumberExplorer {
             return this;
         }
 
+        public Builder teardownCallback(TeardownCallback teardownCallback) {
+            this.teardownCallback = Optional.of(Objects.requireNonNull(teardownCallback, "teardownCallback"));
+            return this;
+        }
+
         Builder environment(Map<String, String> env) {
             this.env = Collections.unmodifiableMap(Objects.requireNonNull(env, "env"));
             return this;
@@ -182,7 +190,7 @@ public final class CucumberExplorer {
 
             CatalogLoader catalogLoader = new CatalogLoader(new ClasspathAndFileFeatureSource(featureLocations));
             RuntimeConfig runtimeConfig = new RuntimeConfig(
-                    gluePaths, parameterResolvers, validators, serverConfig.maxConcurrentRuns());
+                    gluePaths, parameterResolvers, validators, serverConfig.maxConcurrentRuns(), teardownCallback);
             ExplorerRuntime runtime = new ExplorerRuntime(
                     catalogLoader, new CucumberSliceExecutor(clock), clock, recordingTelemetry, runtimeConfig);
 

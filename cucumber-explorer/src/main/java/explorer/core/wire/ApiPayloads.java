@@ -32,7 +32,9 @@ import explorer.core.param.ValidationOutcome;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunRejection;
 import explorer.core.run.RunRequest;
+import explorer.core.run.TeardownOutcome;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +60,17 @@ public final class ApiPayloads {
         record Invalid(String error) implements RunParseOutcome {}
     }
 
+    public sealed interface TeardownParseOutcome
+            permits TeardownParseOutcome.Parsed, TeardownParseOutcome.Invalid {
+        record Parsed(Map<String, Object> paramValues) implements TeardownParseOutcome {
+            public Parsed {
+                paramValues = Collections.unmodifiableMap(new LinkedHashMap<>(paramValues));
+            }
+        }
+
+        record Invalid(String error) implements TeardownParseOutcome {}
+    }
+
     public static JsonObject healthJson() {
         return obj("status", str("UP"));
     }
@@ -73,10 +86,15 @@ public final class ApiPayloads {
     }
 
     public static JsonObject catalogJson(Catalog catalog, List<Profile> profiles) {
+        return catalogJson(catalog, profiles, false);
+    }
+
+    public static JsonObject catalogJson(Catalog catalog, List<Profile> profiles, boolean teardownSupported) {
         Map<String, JsonValue> fields = new LinkedHashMap<>();
         fields.put("features", mapArray(catalog.features(), ApiPayloads::featureJson));
         fields.put("parseErrors", mapArray(catalog.parseErrors(), ApiPayloads::parseErrorJson));
         fields.put("profiles", mapArray(profiles, ApiPayloads::profileJson));
+        fields.put("teardownSupported", JsonBoolean.of(teardownSupported));
         return new JsonObject(fields);
     }
 
@@ -112,6 +130,28 @@ public final class ApiPayloads {
 
     public static RunParseOutcome parseRunRequest(String rawBody, Catalog catalog) {
         return ApiRequestParsers.parseRunRequest(rawBody, catalog);
+    }
+
+    public static TeardownParseOutcome parseTeardownRequest(String rawBody) {
+        return ApiRequestParsers.parseTeardownRequest(rawBody);
+    }
+
+    public static JsonObject teardownOutcomeJson(TeardownOutcome outcome) {
+        Map<String, JsonValue> fields = new LinkedHashMap<>();
+        fields.put("status", str(outcome.status()));
+        fields.put("artifacts", artifactsJson(outcome.artifacts()));
+        fields.put("logs", mapArray(outcome.logs(), ApiPayloads::teardownLogJson));
+        fields.put("error", str(outcome.error()));
+        return new JsonObject(fields);
+    }
+
+    private static JsonObject teardownLogJson(RunEvent.LogLine logLine) {
+        Map<String, JsonValue> fields = new LinkedHashMap<>();
+        fields.put("timestamp", str(logLine.timestamp().toString()));
+        fields.put("level", str(logLine.level()));
+        fields.put("logger", str(logLine.logger()));
+        fields.put("message", str(logLine.message()));
+        return new JsonObject(fields);
     }
 
     public static int runRejectionStatus(RunRejection rejection) {

@@ -21,6 +21,7 @@ import explorer.core.json.JsonValue;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunRejection;
 import explorer.core.run.StepStatus;
+import explorer.core.run.TeardownOutcome;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -223,5 +224,46 @@ class ApiWireCoreTest {
                 ApiPayloads.parseRunRequest(
                         "{\"featureUri\":\"classpath:orders.feature\",\"dataTableOverrides\":{\"0\":[]}}",
                         SAMPLE_CATALOG));
+    }
+
+    @Test
+    void parsesTeardownRequestsAndSerializesTeardownOutcomeAndCatalogSupportFlag() {
+        ApiPayloads.TeardownParseOutcome ok =
+                ApiPayloads.parseTeardownRequest("{\"paramValues\":{\"customerId\":\"CUST-1\",\"tags\":[\"a\"]}}");
+        ApiPayloads.TeardownParseOutcome.Parsed parsed =
+                assertInstanceOf(ApiPayloads.TeardownParseOutcome.Parsed.class, ok);
+        assertEquals("CUST-1", parsed.paramValues().get("customerId"));
+        assertEquals(List.of("a"), parsed.paramValues().get("tags"));
+
+        ApiPayloads.TeardownParseOutcome emptyOk = ApiPayloads.parseTeardownRequest("{}");
+        assertTrue(assertInstanceOf(ApiPayloads.TeardownParseOutcome.Parsed.class, emptyOk)
+                .paramValues()
+                .isEmpty());
+
+        assertInstanceOf(ApiPayloads.TeardownParseOutcome.Invalid.class, ApiPayloads.parseTeardownRequest("{bad"));
+        assertInstanceOf(
+                ApiPayloads.TeardownParseOutcome.Invalid.class,
+                ApiPayloads.parseTeardownRequest("{\"paramValues\":\"not-an-object\"}"));
+
+        TeardownOutcome succeeded = new TeardownOutcome(
+                true,
+                List.of(new Artifact.Value("Removed", "3 claims")),
+                List.of(new RunEvent.LogLine("teardown", "INFO", "teardown.test", "Cleaned CUST-1", T0)),
+                "");
+        JsonValue.JsonObject okJson = ApiPayloads.teardownOutcomeJson(succeeded);
+        assertEquals("SUCCEEDED", okJson.string("status").orElseThrow());
+        assertEquals(1, okJson.array("artifacts").orElseThrow().elements().size());
+        assertEquals(1, okJson.array("logs").orElseThrow().elements().size());
+        assertEquals("", okJson.string("error").orElseThrow());
+
+        TeardownOutcome failed = new TeardownOutcome(false, List.of(), List.of(), "Portal unavailable");
+        JsonValue.JsonObject failJson = ApiPayloads.teardownOutcomeJson(failed);
+        assertEquals("FAILED", failJson.string("status").orElseThrow());
+        assertEquals("Portal unavailable", failJson.string("error").orElseThrow());
+
+        JsonValue.JsonObject catalogSupported = ApiPayloads.catalogJson(SAMPLE_CATALOG, List.of(), true);
+        assertTrue(catalogSupported.booleanValue("teardownSupported").orElseThrow());
+        JsonValue.JsonObject catalogUnsupported = ApiPayloads.catalogJson(SAMPLE_CATALOG, List.of(), false);
+        assertFalse(catalogUnsupported.booleanValue("teardownSupported").orElseThrow());
     }
 }

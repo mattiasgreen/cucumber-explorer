@@ -10,6 +10,9 @@ import {
   CatalogProfile,
   CatalogScenario,
   LogEntry,
+  RecentRunEntry,
+  TeardownModalState,
+  TeardownOutcomeState,
 } from '../core/model.js';
 import {
   ExampleColumnVm,
@@ -36,14 +39,28 @@ export const DOM_IDS = {
   profileBar: 'profileBar',
   paramsForm: 'paramsForm',
   teardownToggle: 'teardownToggle',
+  teardownNowBtn: 'teardownNowBtn',
   runBtn: 'runBtn',
   cancelBtn: 'cancelBtn',
+  teardownOutcomeCard: 'teardownOutcomeCard',
+  teardownBanner: 'teardownBanner',
+  teardownArtifactsList: 'teardownArtifactsList',
+  teardownLogsList: 'teardownLogsList',
   handoffCard: 'handoffCard',
   runBanner: 'runBanner',
   artifactsList: 'artifactsList',
   logsPanel: 'logsPanel',
   logsCount: 'logsCount',
   logsList: 'logsList',
+  recentRunsPanel: 'recentRunsPanel',
+  recentRunsCount: 'recentRunsCount',
+  recentClearBtn: 'recentClearBtn',
+  recentRunsList: 'recentRunsList',
+  teardownDialog: 'teardownDialog',
+  teardownDialogSource: 'teardownDialogSource',
+  teardownDialogParams: 'teardownDialogParams',
+  teardownCancelBtn: 'teardownCancelBtn',
+  teardownConfirmBtn: 'teardownConfirmBtn',
   versionBadge: 'versionBadge',
   copyDiagnosticsBtn: 'copyDiagnosticsBtn',
   toast: 'toast',
@@ -726,7 +743,22 @@ export function renderApp(vm) {
     }
   }
 
+  const teardownNowBtn = byId(DOM_IDS.teardownNowBtn);
+  if (teardownNowBtn instanceof HTMLButtonElement) {
+    if (vm.teardownSupported) {
+      teardownNowBtn.removeAttribute('hidden');
+      teardownNowBtn.disabled = !vm.canTeardownNow;
+      teardownNowBtn.textContent =
+        vm.teardownOutcome.kind === 'running' ? 'Tearing down...' : 'Teardown Now';
+    } else {
+      teardownNowBtn.setAttribute('hidden', '');
+    }
+  }
+
+  renderTeardownOutcome(vm.teardownOutcome);
   renderRunOutputs(vm.run);
+  renderRecentRuns(vm.recentRuns, vm.teardownSupported, vm.canTeardownNow);
+  renderTeardownDialog(vm.teardownModal);
 
   const versionBadge = byId(DOM_IDS.versionBadge);
   if (versionBadge) {
@@ -742,6 +774,135 @@ export function renderApp(vm) {
     } else {
       toastEl.classList.remove('show');
     }
+  }
+}
+
+/**
+ * @param {!TeardownOutcomeState} outcome
+ */
+function renderTeardownOutcome(outcome) {
+  const card = byId(DOM_IDS.teardownOutcomeCard);
+  const banner = byId(DOM_IDS.teardownBanner);
+  const artifactsEl = byId(DOM_IDS.teardownArtifactsList);
+  const logsEl = byId(DOM_IDS.teardownLogsList);
+  if (!card || !banner || !artifactsEl || !logsEl) {
+    return;
+  }
+  if (outcome.kind === 'idle') {
+    card.setAttribute('hidden', '');
+    return;
+  }
+  card.removeAttribute('hidden');
+  let tone = 'running';
+  let text = 'Running stateless teardown...';
+  if (outcome.kind === 'succeeded') {
+    tone = 'passed';
+    text = 'Teardown SUCCEEDED';
+  } else if (outcome.kind === 'failed') {
+    tone = 'failed';
+    text = outcome.error ? `Teardown FAILED — ${outcome.error}` : 'Teardown FAILED';
+  }
+  banner.innerHTML = `<div class="run-banner tone-${escapeHtml(tone)}">${escapeHtml(text)}</div>`;
+  artifactsEl.innerHTML = outcome.artifacts.length > 0 ? renderArtifactsHtml(outcome.artifacts) : '';
+  if (outcome.logs.length > 0) {
+    logsEl.removeAttribute('hidden');
+    logsEl.innerHTML = renderLogsHtml(outcome.logs);
+  } else {
+    logsEl.setAttribute('hidden', '');
+    logsEl.innerHTML = '';
+  }
+}
+
+/**
+ * @param {!Array<!RecentRunEntry>} entries
+ * @param {boolean} teardownSupported
+ * @param {boolean} canTeardownNow
+ */
+function renderRecentRuns(entries, teardownSupported, canTeardownNow) {
+  const countEl = byId(DOM_IDS.recentRunsCount);
+  const clearBtn = byId(DOM_IDS.recentClearBtn);
+  const listEl = byId(DOM_IDS.recentRunsList);
+  if (!countEl || !clearBtn || !listEl) {
+    return;
+  }
+  countEl.textContent = String(entries.length);
+  if (entries.length > 0) {
+    clearBtn.removeAttribute('hidden');
+  } else {
+    clearBtn.setAttribute('hidden', '');
+  }
+  if (entries.length === 0) {
+    listEl.innerHTML = '<div class="muted-note">No recent runs in this browser yet.</div>';
+    return;
+  }
+  listEl.innerHTML = entries
+    .map((entry) => {
+      const linksHtml = (entry.artifacts || [])
+        .filter((art) => art.kind === 'LINK' && art.url)
+        .map(
+          (art) =>
+            `<a class="artifact-link" href="${escapeHtml(sanitizeHref(art.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(art.label || art.url)} &#x2197;</a>`
+        )
+        .join('');
+      const teardownBtnHtml = teardownSupported
+        ? `<button type="button"
+            class="btn btn-subtle btn-danger"
+            ${canTeardownNow ? '' : 'disabled'}
+            data-action="recent-teardown"
+            data-run-id="${escapeHtml(entry.id)}"
+            data-testid="recent-teardown-btn">Teardown</button>`
+        : '';
+      return `<div class="recent-run-item" data-testid="recent-run-item">
+        <div class="recent-run-header">
+          <span class="recent-run-title">${escapeHtml(entry.scenarioName)}</span>
+          <span class="recent-run-status status-${escapeHtml(entry.status)}">${escapeHtml(entry.status)}</span>
+        </div>
+        <div class="recent-run-meta">Slice 1..${entry.stopAtStep}${entry.timestamp ? ` · ${escapeHtml(entry.timestamp)}` : ''}</div>
+        ${linksHtml ? `<div class="recent-run-links">${linksHtml}</div>` : ''}
+        <div class="recent-run-actions">
+          <button type="button"
+            class="btn btn-subtle"
+            data-action="recent-load"
+            data-run-id="${escapeHtml(entry.id)}"
+            data-testid="recent-load-btn">Load</button>
+          ${teardownBtnHtml}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+/**
+ * @param {?TeardownModalState} modal
+ */
+function renderTeardownDialog(modal) {
+  const dialog = byId(DOM_IDS.teardownDialog);
+  const sourceEl = byId(DOM_IDS.teardownDialogSource);
+  const paramsEl = byId(DOM_IDS.teardownDialogParams);
+  if (!(dialog instanceof HTMLDialogElement) || !sourceEl || !paramsEl) {
+    return;
+  }
+  if (!modal) {
+    if (dialog.open) {
+      dialog.close();
+    }
+    return;
+  }
+  sourceEl.textContent = `Parameters from: ${modal.sourceLabel}`;
+  if (modal.displayEntries.length === 0) {
+    paramsEl.innerHTML = '<div class="muted-note">No non-secret parameters set.</div>';
+  } else {
+    paramsEl.innerHTML = modal.displayEntries
+      .map(
+        (entry) => `<div class="dialog-param-row">
+          <span class="dialog-param-key">${escapeHtml(entry.key)}</span>
+          <span class="dialog-param-val">${escapeHtml(entry.value)}</span>
+        </div>`
+      )
+      .join('');
+  }
+  if (!dialog.open) {
+    dialog.showModal();
   }
 }
 
@@ -804,6 +965,22 @@ export function bindEvents(dispatch) {
       dispatch({ type: 'CANCEL_RUN' });
       return;
     }
+    if (id === DOM_IDS.teardownNowBtn) {
+      dispatch({ type: 'OPEN_TEARDOWN_MODAL' });
+      return;
+    }
+    if (id === DOM_IDS.teardownCancelBtn) {
+      dispatch({ type: 'CLOSE_TEARDOWN_MODAL' });
+      return;
+    }
+    if (id === DOM_IDS.teardownConfirmBtn) {
+      dispatch({ type: 'CONFIRM_TEARDOWN' });
+      return;
+    }
+    if (id === DOM_IDS.recentClearBtn) {
+      dispatch({ type: 'CLEAR_RECENT_RUNS' });
+      return;
+    }
     if (id === DOM_IDS.copyDiagnosticsBtn) {
       dispatch({ type: 'COPY_DIAGNOSTICS' });
       return;
@@ -847,8 +1024,26 @@ export function bindEvents(dispatch) {
         text: target.getAttribute('data-copy-text') || '',
         label: target.getAttribute('data-copy-label') || 'Value',
       });
+    } else if (action === 'recent-load') {
+      dispatch({
+        type: 'LOAD_RECENT_RUN',
+        id: target.getAttribute('data-run-id') || '',
+      });
+    } else if (action === 'recent-teardown') {
+      dispatch({
+        type: 'TEARDOWN_RECENT_RUN',
+        id: target.getAttribute('data-run-id') || '',
+      });
     }
   });
+
+  const dialog = byId(DOM_IDS.teardownDialog);
+  if (dialog instanceof HTMLDialogElement) {
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      dispatch({ type: 'CLOSE_TEARDOWN_MODAL' });
+    });
+  }
 
   document.addEventListener('change', (event) => {
     const target = event.target;

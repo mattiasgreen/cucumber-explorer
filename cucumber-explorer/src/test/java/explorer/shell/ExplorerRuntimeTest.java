@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import explorer.api.ExplorerLogBridge;
 import explorer.api.RunParameter;
+import explorer.api.Secret;
 import explorer.core.catalog.FeatureText;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunExecutionOutcome;
@@ -14,6 +16,7 @@ import explorer.core.run.RunRequest;
 import explorer.core.run.RunState;
 import explorer.core.run.RunSubmission;
 import explorer.core.run.RuntimeConfig;
+import explorer.core.run.TeardownOutcome;
 import explorer.core.run.StepStatus;
 import explorer.core.telemetry.MetricSample;
 import explorer.core.telemetry.RunTelemetryEvent;
@@ -274,6 +277,58 @@ class ExplorerRuntimeTest {
         NoOpTelemetry noOp = new NoOpTelemetry();
         noOp.emitWideEvent(event);
         noOp.recordMetric(event.toRedUseMetrics().get(0));
+    }
+
+    @Test
+    void runTeardownReturnsEmptyWhenUnconfiguredAndExecutesWithSecretsArtifactsAndLogsWhenConfigured() {
+        ManualClock clock = new ManualClock(Instant.parse("2026-01-01T10:00:00Z"));
+        CatalogLoader loader = new CatalogLoader(inMemoryFeature("features/loan.feature", SAMPLE_FEATURE));
+        CucumberRunnerPort noopRunner = (runId, slice, ctx, glue, sink) -> RunExecutionOutcome.passedOutcome();
+
+        ExplorerRuntime unconfigured = new ExplorerRuntime(
+                loader, noopRunner, clock, new NoOpTelemetry(), RuntimeConfig.of(List.of("demo.glue")));
+        assertTrue(unconfigured.runTeardown(Map.of("customerId", "CUST-1")).isEmpty());
+
+        RuntimeConfig configured = new RuntimeConfig(
+                List.of("demo.glue"),
+                List.of(RunParameter.secret("apiToken").global()),
+                List.of(),
+                4,
+                java.util.Optional.of(ctx -> {
+                    assertTrue(ctx.isTeardownEnabled());
+                    String cust = ctx.stringParam("customerId", "");
+                    String token = ctx.secretParam("apiToken").map(Secret::reveal).orElse("");
+                    ctx.log("Direct log for " + cust);
+                    ExplorerLogBridge.emit("INFO", "teardown.bridge", "Bridge log tokenLen=" + token.length());
+                    ctx.record("Teardown Summary", "Removed data for " + cust);
+                }));
+        ExplorerRuntime runtime = new ExplorerRuntime(loader, noopRunner, clock, new NoOpTelemetry(), configured);
+
+        TeardownOutcome ok = runtime.runTeardown(Map.of("customerId", "CUST-42", "apiToken", "tok-secret"))
+                .orElseThrow();
+        assertTrue(ok.succeeded());
+        assertEquals("SUCCEEDED", ok.status());
+        assertEquals("", ok.error());
+        assertEquals(1, ok.artifacts().size());
+        assertEquals(2, ok.logs().size());
+        assertTrue(ok.logs().get(0).message().contains("CUST-42"));
+        assertTrue(ok.logs().get(1).message().contains("tokenLen=10"));
+
+        RuntimeConfig failing = new RuntimeConfig(
+                List.of("demo.glue"),
+                List.of(),
+                List.of(),
+                4,
+                java.util.Optional.of(ctx -> {
+                    ctx.log("About to fail");
+                    throw new IllegalStateException("Portal 503");
+                }));
+        ExplorerRuntime failingRuntime = new ExplorerRuntime(loader, noopRunner, clock, new NoOpTelemetry(), failing);
+        TeardownOutcome failed = failingRuntime.runTeardown(Map.of()).orElseThrow();
+        assertFalse(failed.succeeded());
+        assertEquals("FAILED", failed.status());
+        assertEquals("Portal 503", failed.error());
+        assertEquals(1, failed.logs().size());
     }
 
     private static FeatureSource inMemoryFeature(String uri, String gherkin) {

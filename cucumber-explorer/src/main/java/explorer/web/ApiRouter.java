@@ -6,6 +6,7 @@ import explorer.core.json.JsonCodec;
 import explorer.core.json.JsonValue;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunSubmission;
+import explorer.core.run.TeardownOutcome;
 import explorer.core.wire.ApiPayloads;
 import explorer.core.wire.RouterConfig;
 import explorer.shell.CatalogLoader;
@@ -146,6 +147,9 @@ public final class ApiRouter {
         if ("/api/runs".equals(path)) {
             return handleStartRun(body);
         }
+        if ("/api/teardown".equals(path)) {
+            return handleTeardown(body);
+        }
         if (path.startsWith(RUNS_PREFIX) && path.endsWith(CANCEL_SUFFIX)) {
             return handleCancelRun(path);
         }
@@ -157,7 +161,9 @@ public final class ApiRouter {
 
     private RouteOutcome handleCatalog() {
         Catalog catalog = catalogLoader.loadCatalog();
-        return json(200, ApiPayloads.catalogJson(catalog, config.profileCatalog().profiles()));
+        return json(
+                200,
+                ApiPayloads.catalogJson(catalog, config.profileCatalog().profiles(), config.teardownSupported()));
     }
 
     private RouteOutcome handleDiagnostics() {
@@ -209,6 +215,24 @@ public final class ApiRouter {
         }
         boolean cancelled = runtime.cancel(runId);
         return json(cancelled ? 200 : 404, ApiPayloads.cancelJson(runId, cancelled));
+    }
+
+    private RouteOutcome handleTeardown(String body) {
+        if (!config.teardownSupported()) {
+            return json(404, ApiPayloads.errorJson("Teardown callback is not configured"));
+        }
+        ApiPayloads.TeardownParseOutcome parsed = ApiPayloads.parseTeardownRequest(body);
+        if (parsed instanceof ApiPayloads.TeardownParseOutcome.Invalid invalid) {
+            return json(400, ApiPayloads.errorJson(invalid.error()));
+        }
+        ApiPayloads.TeardownParseOutcome.Parsed req = (ApiPayloads.TeardownParseOutcome.Parsed) parsed;
+        Optional<TeardownOutcome> outcomeOpt = runtime.runTeardown(req.paramValues());
+        if (outcomeOpt.isEmpty()) {
+            return json(404, ApiPayloads.errorJson("Teardown callback is not configured"));
+        }
+        TeardownOutcome outcome = outcomeOpt.get();
+        flightRecorder.record("teardown", "On-demand teardown " + outcome.status(), outcome.error());
+        return json(200, ApiPayloads.teardownOutcomeJson(outcome));
     }
 
     private RouteOutcome handleStaticAsset(String path) {

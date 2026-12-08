@@ -3,20 +3,39 @@ package explorer.examples;
 import explorer.CucumberExplorer;
 import explorer.api.ParameterResolver;
 import explorer.api.Profile;
+import explorer.api.RunContext;
 import explorer.api.RunParameter;
+import explorer.api.Secret;
 import explorer.api.StepDescriptor;
 import explorer.examples.portal.DummyPortalServer;
+import explorer.examples.steps.PortalApiClient;
 import explorer.examples.steps.PortalRuntime;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Consumer bootstrap demonstrating how to launch Cucumber Explorer directly against
  * {@code src/test/} without moving feature files or modifying step definitions.
  */
 public final class ExplorerMain {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ExplorerMain.class);
+    private static final HttpClient TEARDOWN_HTTP = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
 
     private ExplorerMain() {}
 
@@ -97,7 +116,48 @@ public final class ExplorerMain {
                                 "payoutCurrency", "SEK",
                                 "childId.Alice", "DEP-QA-201",
                                 "childId.Bob", "DEP-QA-202",
-                                "childId.Clara", "DEP-QA-203")));
+                                "childId.Clara", "DEP-QA-203")))
+                .teardownCallback(ExplorerMain::teardownByIdentities);
+    }
+
+    static void teardownByIdentities(RunContext ctx) {
+        Set<String> identities = new LinkedHashSet<>();
+        ctx.stringParam("customerId").filter(s -> !s.isBlank()).ifPresent(identities::add);
+        ctx.stringParam("spouseCustomerId").filter(s -> !s.isBlank()).ifPresent(identities::add);
+        for (String childId : ctx.paramsWithPrefix("childId.").values()) {
+            if (!childId.isBlank()) {
+                identities.add(childId);
+            }
+        }
+        String form = "identities=" + PortalApiClient.encode(String.join(",", identities));
+        HttpRequest.Builder req = HttpRequest.newBuilder()
+                .uri(URI.create(PortalRuntime.baseUrl() + "/api/teardown-by-identities"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8));
+        ctx.secretParam("apiToken")
+                .map(Secret::reveal)
+                .filter(tok -> !tok.isBlank())
+                .ifPresent(tok -> req.header("Authorization", "Bearer " + tok));
+
+        HttpResponse<String> resp;
+        try {
+            resp = TEARDOWN_HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Portal teardown request failed", ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Portal teardown request interrupted", ex);
+        }
+        if (resp.statusCode() != 200) {
+            throw new IllegalStateException("Portal teardown failed with HTTP " + resp.statusCode());
+        }
+        int removedLoans = PortalApiClient.extractJsonInt(resp.body(), "removedLoans");
+        int removedClaims = PortalApiClient.extractJsonInt(resp.body(), "removedClaims");
+        String summary = "Removed " + removedLoans + " loans and " + removedClaims
+                + " claims for " + identities.size() + " identities";
+        LOG.info("On-demand teardown completed: {}", summary);
+        ctx.record("Teardown Summary", summary);
     }
 
     static ParameterResolver householdChildrenResolver() {

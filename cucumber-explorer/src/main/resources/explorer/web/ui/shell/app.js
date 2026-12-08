@@ -4,7 +4,7 @@
  * executes returned Effects via ports, and projects viewModel(state) into the DOM.
  */
 
-import { Effect, Model, initialModel } from '../core/model.js';
+import { Effect, Model, RecentRunEntry, initialModel } from '../core/model.js';
 import { formatUrl, parseUrl } from '../core/router.js';
 import { step } from '../core/update.js';
 import { buildRedactedClientDiagnostics, viewModel } from '../core/viewmodel.js';
@@ -14,9 +14,11 @@ import {
   fetchVersion,
   postCancelRun,
   postPreview,
+  postTeardown,
   startRunStream,
 } from './api.js';
 import { bindEvents, renderApp } from './render.js';
+import { loadRecentRuns, saveRecentRuns } from './storage.js';
 
 /**
  * Copies text to clipboard using the modern Clipboard API.
@@ -233,6 +235,26 @@ export function bootApp() {
       return;
     }
 
+    if (type === 'POST_TEARDOWN') {
+      const paramValues = /** @type {!Object<string, *>} */ (payload['paramValues'] || {});
+      postTeardown(paramValues)
+        .then((data) => dispatch({ type: 'TEARDOWN_SUCCEEDED', data }))
+        .catch((err) =>
+          dispatch({
+            type: 'TEARDOWN_FAILED',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      return;
+    }
+
+    if (type === 'SAVE_RECENT_RUNS') {
+      const entries = /** @type {!Array<!RecentRunEntry>} */ (payload['entries'] || []);
+      const secrets = /** @type {!Array<string>} */ (payload['secretParamNames'] || []);
+      saveRecentRuns(entries, secrets);
+      return;
+    }
+
     if (type === 'CLEAR_TOAST_DELAYED') {
       if (toastTimer !== null) {
         window.clearTimeout(toastTimer);
@@ -277,5 +299,9 @@ export function bootApp() {
     }
   });
 
-  dispatch({ type: 'INIT', route: parseUrl(window.location.search) });
+  dispatch({
+    type: 'INIT',
+    route: parseUrl(window.location.search),
+    recentRuns: loadRecentRuns(),
+  });
 }

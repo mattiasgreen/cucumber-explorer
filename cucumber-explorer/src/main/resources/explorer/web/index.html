@@ -70,10 +70,18 @@
             <span>Run Teardown (<code>@After</code>)</span>
           </label>
           <div class="run-btn-group">
+            <button type="button" class="btn btn-danger" id="teardownNowBtn" data-testid="teardown-now-btn" hidden>Teardown Now</button>
             <button type="button" class="btn btn-danger" id="cancelBtn" data-testid="cancel-run-btn" hidden>Cancel Run</button>
             <button type="button" class="btn btn-primary" id="runBtn" data-testid="run-slice-btn" disabled>Run Slice</button>
           </div>
         </div>
+      </div>
+
+      <div class="card" id="teardownOutcomeCard" data-testid="teardown-outcome-card" hidden>
+        <h2 class="card-heading">On-Demand Teardown</h2>
+        <div id="teardownBanner" data-testid="teardown-banner"></div>
+        <div id="teardownArtifactsList" data-testid="teardown-artifacts-list"></div>
+        <div class="logs-list teardown-logs-list" id="teardownLogsList" data-testid="teardown-logs-list" hidden></div>
       </div>
 
       <div class="card" id="handoffCard" data-testid="handoff-card" hidden>
@@ -88,6 +96,14 @@
         </summary>
         <div class="logs-list" id="logsList" data-testid="logs-list"></div>
       </details>
+
+      <section class="card recent-runs-card" id="recentRunsPanel" data-testid="recent-runs-panel" aria-label="Recent Runs">
+        <div class="pane-heading-row">
+          <h2 class="card-heading">Recent Runs (<span id="recentRunsCount" data-testid="recent-runs-count">0</span>)</h2>
+          <button type="button" class="btn btn-subtle" id="recentClearBtn" data-testid="recent-clear-btn" hidden>Clear</button>
+        </div>
+        <div id="recentRunsList" data-testid="recent-runs-list"></div>
+      </section>
     </section>
   </main>
 
@@ -98,6 +114,16 @@
       id="copyDiagnosticsBtn"
       data-testid="copy-diagnostics-btn">Copy Anonymized Diagnostic Report</button>
   </footer>
+
+  <dialog class="teardown-dialog" id="teardownDialog" data-testid="teardown-dialog" aria-labelledby="teardownDialogTitle">
+    <h2 class="dialog-title" id="teardownDialogTitle">Confirm Stateless Teardown</h2>
+    <p class="dialog-subtitle" id="teardownDialogSource" data-testid="teardown-dialog-source"></p>
+    <div class="dialog-params" id="teardownDialogParams" data-testid="teardown-dialog-params"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="teardownCancelBtn" data-testid="teardown-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="teardownConfirmBtn" data-testid="teardown-confirm-btn">Confirm Teardown</button>
+    </div>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" data-testid="toast"></div>
 

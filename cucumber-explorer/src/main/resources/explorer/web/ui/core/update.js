@@ -11,12 +11,16 @@ import {
   Effect,
   LogEntry,
   Model,
+  ParamDisplayEntry,
   PreviewData,
   ProjectedParameter,
+  RecentRunEntry,
   RouteParams,
   RunLifecycle,
   StepResult,
   StepRunStatus,
+  TeardownModalState,
+  TeardownOutcomeState,
   VersionInfo,
   failure,
   idleRun,
@@ -24,6 +28,7 @@ import {
   runningRun,
   success,
 } from './model.js';
+import { prependRecentRun, stripSecretParams } from './recent-runs.js';
 import {
   computeEffectiveStopAtStep,
   findSelectedFeature,
@@ -252,6 +257,91 @@ function normalizeArtifacts(rawArtifacts) {
 }
 
 /**
+ * @param {*} rawLogs
+ * @return {!Array<!LogEntry>}
+ */
+function normalizeLogs(rawLogs) {
+  if (!Array.isArray(rawLogs)) {
+    return [];
+  }
+  /** @type {!Array<!LogEntry>} */
+  const out = [];
+  for (const item of rawLogs) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const obj = /** @type {!Object<string, *>} */ (item);
+    out.push({
+      timestamp: String(obj['timestamp'] || ''),
+      level: String(obj['level'] || 'INFO'),
+      logger: String(obj['logger'] || ''),
+      message: String(obj['message'] || ''),
+    });
+  }
+  return out;
+}
+
+/**
+ * Builds sorted non-secret display entries for the native <dialog> teardown confirmation.
+ *
+ * @param {!Object<string, *>} params
+ * @param {!Array<string>} secretParamNames
+ * @return {!Array<!ParamDisplayEntry>}
+ */
+function buildDisplayEntries(params, secretParamNames) {
+  const safe = stripSecretParams(params, secretParamNames);
+  /** @type {!Array<!ParamDisplayEntry>} */
+  const out = [];
+  for (const key of Object.keys(safe).sort()) {
+    const val = safe[key];
+    if (Array.isArray(val)) {
+      if (val.length > 0) {
+        out.push({ key, value: val.join(', ') });
+      }
+    } else {
+      const str = String(val);
+      if (str !== '') {
+        out.push({ key, value: str });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Builds a RecentRunEntry snapshot for a completed or cancelled Run (excluding SECRET params).
+ *
+ * @param {!Model} state
+ * @param {string} runId
+ * @param {string} status
+ * @param {string} timestamp
+ * @param {!Array<!ArtifactItem>} artifacts
+ * @return {{ nextRecentRuns: !Array<!RecentRunEntry>, secretParamNames: !Array<string> }}
+ */
+function recordRecentRun(state, runId, status, timestamp, artifacts) {
+  const scenario = findSelectedScenario(state);
+  const stopAtStep = computeEffectiveStopAtStep(state, scenario);
+  const secretParamNames = getSecretParamNames(state);
+  /** @type {!RecentRunEntry} */
+  const entry = {
+    id: runId || `${state.featureUri}#${state.scenarioIndex}@${timestamp}`,
+    timestamp,
+    featureUri: state.featureUri,
+    scenarioIndex: state.scenarioIndex,
+    scenarioName: scenario ? scenario.name : state.featureUri,
+    exampleIndex: state.exampleIndex,
+    stopAtStep,
+    status,
+    paramValues: stripSecretParams(state.paramValues, secretParamNames),
+    artifacts,
+  };
+  return {
+    nextRecentRuns: prependRecentRun(state.recentRuns, entry, secretParamNames),
+    secretParamNames,
+  };
+}
+
+/**
  * @param {!Model} state
  * @param {string} eventName
  * @param {!Object<string, *>} payload
@@ -327,30 +417,52 @@ function handleSseEvent(state, eventName, payload) {
   if (eventName === 'run_finished') {
     const passed = Boolean(payload['passed']);
     const artifacts = normalizeArtifacts(payload['artifacts']);
+    const runId = String(payload['runId'] || run.runId || '');
+    const timestamp = String(payload['timestamp'] || '');
     const nextRun = /** @type {!RunLifecycle} */ ({
       kind: passed ? 'succeeded' : 'failed',
-      runId: String(payload['runId'] || run.runId || ''),
+      runId,
       errorMessage: String(payload['errorMessage'] || ''),
       reason: '',
       stepStatuses: run.stepStatuses,
       logs: run.logs,
       artifacts,
     });
-    return { state: /** @type {!Model} */ ({ ...state, run: nextRun }), effects: [] };
+    const recorded = recordRecentRun(state, runId, passed ? 'PASSED' : 'FAILED', timestamp, artifacts);
+    return {
+      state: /** @type {!Model} */ ({ ...state, run: nextRun, recentRuns: recorded.nextRecentRuns }),
+      effects: [
+        effect('SAVE_RECENT_RUNS', {
+          entries: recorded.nextRecentRuns,
+          secretParamNames: recorded.secretParamNames,
+        }),
+      ],
+    };
   }
 
   if (eventName === 'run_cancelled') {
     const artifacts = normalizeArtifacts(payload['artifacts']);
+    const runId = String(payload['runId'] || run.runId || '');
+    const timestamp = String(payload['timestamp'] || '');
     const nextRun = /** @type {!RunLifecycle} */ ({
       kind: 'cancelled',
-      runId: String(payload['runId'] || run.runId || ''),
+      runId,
       errorMessage: '',
       reason: String(payload['reason'] || 'Cancelled'),
       stepStatuses: run.stepStatuses,
       logs: run.logs,
       artifacts,
     });
-    return { state: /** @type {!Model} */ ({ ...state, run: nextRun }), effects: [] };
+    const recorded = recordRecentRun(state, runId, 'CANCELLED', timestamp, artifacts);
+    return {
+      state: /** @type {!Model} */ ({ ...state, run: nextRun, recentRuns: recorded.nextRecentRuns }),
+      effects: [
+        effect('SAVE_RECENT_RUNS', {
+          entries: recorded.nextRecentRuns,
+          secretParamNames: recorded.secretParamNames,
+        }),
+      ],
+    };
   }
 
   return { state, effects: [] };
@@ -369,10 +481,14 @@ export function step(state, msg) {
   switch (type) {
     case 'INIT': {
       const route = /** @type {!RouteParams} */ (msg['route']);
+      const initialRecent = Array.isArray(msg['recentRuns'])
+        ? /** @type {!Array<!RecentRunEntry>} */ (msg['recentRuns'])
+        : state.recentRuns;
       const next = /** @type {!Model} */ ({
         ...applyRoute(state, route),
         catalog: loading(),
         version: loading(),
+        recentRuns: initialRecent,
       });
       return {
         state: next,
@@ -791,6 +907,146 @@ export function step(state, msg) {
 
     case 'DISMISS_BANNER': {
       return { state: /** @type {!Model} */ ({ ...state, activeBannerError: null }), effects: [] };
+    }
+
+    case 'OPEN_TEARDOWN_MODAL': {
+      const catalog = getCatalogData(state);
+      if (!catalog || !catalog.teardownSupported || state.teardownOutcome.kind === 'running') {
+        return { state, effects: [] };
+      }
+      const rawParams = msg['params'];
+      const params =
+        rawParams && typeof rawParams === 'object'
+          ? { .../** @type {!Object<string, *>} */ (rawParams) }
+          : { ...state.paramValues };
+      const sourceLabel = String(msg['sourceLabel'] || 'Current Workbench Parameters');
+      /** @type {!TeardownModalState} */
+      const modal = {
+        params,
+        displayEntries: buildDisplayEntries(params, getSecretParamNames(state)),
+        sourceLabel,
+      };
+      return { state: /** @type {!Model} */ ({ ...state, teardownModal: modal }), effects: [] };
+    }
+
+    case 'CLOSE_TEARDOWN_MODAL': {
+      if (!state.teardownModal) {
+        return { state, effects: [] };
+      }
+      return { state: /** @type {!Model} */ ({ ...state, teardownModal: null }), effects: [] };
+    }
+
+    case 'CONFIRM_TEARDOWN': {
+      if (!state.teardownModal || state.teardownOutcome.kind === 'running') {
+        return { state, effects: [] };
+      }
+      const paramValues = { ...state.teardownModal.params };
+      /** @type {!TeardownOutcomeState} */
+      const runningOutcome = { kind: 'running', error: '', artifacts: [], logs: [] };
+      const next = /** @type {!Model} */ ({
+        ...state,
+        teardownModal: null,
+        teardownOutcome: runningOutcome,
+      });
+      return { state: next, effects: [effect('POST_TEARDOWN', { paramValues })] };
+    }
+
+    case 'TEARDOWN_SUCCEEDED': {
+      const data = /** @type {!Object<string, *>} */ (msg['data'] || {});
+      const status = String(data['status'] || 'SUCCEEDED');
+      const succeeded = status === 'SUCCEEDED';
+      const error = String(data['error'] || (succeeded ? '' : 'Teardown failed'));
+      /** @type {!TeardownOutcomeState} */
+      const outcome = {
+        kind: succeeded ? 'succeeded' : 'failed',
+        error,
+        artifacts: normalizeArtifacts(data['artifacts']),
+        logs: normalizeLogs(data['logs']),
+      };
+      return {
+        state: /** @type {!Model} */ ({
+          ...state,
+          teardownOutcome: outcome,
+          toast: succeeded ? 'Teardown succeeded' : `Teardown failed: ${error}`,
+        }),
+        effects: [effect('CLEAR_TOAST_DELAYED')],
+      };
+    }
+
+    case 'TEARDOWN_FAILED': {
+      const err = String(msg['error'] || 'Teardown request failed');
+      /** @type {!TeardownOutcomeState} */
+      const outcome = { kind: 'failed', error: err, artifacts: [], logs: [] };
+      return {
+        state: /** @type {!Model} */ ({
+          ...state,
+          teardownOutcome: outcome,
+          toast: err,
+          clientErrors: appendClientError(state.clientErrors, 'teardown', err),
+        }),
+        effects: [effect('CLEAR_TOAST_DELAYED')],
+      };
+    }
+
+    case 'LOAD_RECENT_RUN': {
+      const runId = String(msg['id'] || '');
+      const matched = state.recentRuns.find((entry) => entry.id === runId) || null;
+      if (!matched) {
+        return { state, effects: [] };
+      }
+      const base = /** @type {!Model} */ ({
+        ...state,
+        featureUri: matched.featureUri,
+        scenarioIndex: matched.scenarioIndex,
+        exampleIndex: matched.exampleIndex,
+        stopAtStep: matched.stopAtStep,
+        exampleOverrides: {},
+        dataTableOverrides: {},
+        docStringOverrides: {},
+        paramValues: { ...matched.paramValues },
+        run: state.run.kind === 'running' ? state.run : idleRun(),
+        toast: `Loaded recent run: ${matched.scenarioName}`,
+      });
+      const reconciled = reconcileSelectionWithCatalog(base);
+      const next = /** @type {!Model} */ ({ ...reconciled, preview: loading() });
+      return {
+        state: next,
+        effects: [...previewEffects(next), syncUrlEffect(next), effect('CLEAR_TOAST_DELAYED')],
+      };
+    }
+
+    case 'TEARDOWN_RECENT_RUN': {
+      const catalog = getCatalogData(state);
+      if (!catalog || !catalog.teardownSupported || state.teardownOutcome.kind === 'running') {
+        return { state, effects: [] };
+      }
+      const runId = String(msg['id'] || '');
+      const matched = state.recentRuns.find((entry) => entry.id === runId) || null;
+      if (!matched) {
+        return { state, effects: [] };
+      }
+      const params = { ...matched.paramValues };
+      /** @type {!TeardownModalState} */
+      const modal = {
+        params,
+        displayEntries: buildDisplayEntries(params, getSecretParamNames(state)),
+        sourceLabel: `${matched.scenarioName} (Slice 1..${matched.stopAtStep})`,
+      };
+      return { state: /** @type {!Model} */ ({ ...state, teardownModal: modal }), effects: [] };
+    }
+
+    case 'CLEAR_RECENT_RUNS': {
+      return {
+        state: /** @type {!Model} */ ({
+          ...state,
+          recentRuns: [],
+          toast: 'Cleared recent runs',
+        }),
+        effects: [
+          effect('SAVE_RECENT_RUNS', { entries: [], secretParamNames: [] }),
+          effect('CLEAR_TOAST_DELAYED'),
+        ],
+      };
     }
 
     default:

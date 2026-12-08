@@ -267,7 +267,7 @@ class ExplorerHttpServerTest {
                                 HttpResponse.BodyHandlers.ofString());
                         assertEquals(429, second.statusCode());
                     }
-                    if (line.startsWith(": keepalive")) {
+                    if (line.startsWith(": keepalive") && !sawKeepalive && !runId.isEmpty()) {
                         sawKeepalive = true;
                         HttpResponse<String> cancel = client.send(
                                 HttpRequest.newBuilder(URI.create(explorer.baseUrl() + "/api/runs/" + runId + "/cancel"))
@@ -283,6 +283,44 @@ class ExplorerHttpServerTest {
             }
             assertFalse(runId.isEmpty(), "Expected runId from run_started event");
             assertTrue(sawKeepalive, "Expected at least one SSE keepalive comment");
+        }
+    }
+
+    @Test
+    void servesTeardownEndpointOverRealHttpWhenConfigured() throws Exception {
+        Path featureFile = tempDir.resolve("onboarding.feature");
+        Files.writeString(featureFile, FEATURE_CONTENT, StandardCharsets.UTF_8);
+
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        try (RunningExplorer explorer = CucumberExplorer.builder()
+                .features(tempDir.toString())
+                .glue("explorer.platform.testglue")
+                .parameter(RunParameter.secret("apiToken").build())
+                .teardownCallback(ctx -> {
+                    String cust = ctx.stringParam("customerId", "unknown");
+                    ctx.log("HTTP teardown for " + cust);
+                    ctx.record("Teardown Summary", "Deleted records for " + cust);
+                })
+                .port(0)
+                .telemetry(new NoOpTelemetry())
+                .start()) {
+
+            HttpResponse<String> catalog = client.send(
+                    HttpRequest.newBuilder(URI.create(explorer.baseUrl() + "/api/catalog")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, catalog.statusCode());
+            assertTrue(catalog.body().contains("\"teardownSupported\":true"));
+
+            HttpResponse<String> teardown = client.send(
+                    HttpRequest.newBuilder(URI.create(explorer.baseUrl() + "/api/teardown"))
+                            .POST(HttpRequest.BodyPublishers.ofString(
+                                    "{\"paramValues\":{\"customerId\":\"CUST-HTTP-1\",\"apiToken\":\"raw-secret\"}}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, teardown.statusCode());
+            assertTrue(teardown.body().contains("\"status\":\"SUCCEEDED\""));
+            assertTrue(teardown.body().contains("Deleted records for CUST-HTTP-1"));
+            assertFalse(teardown.body().contains("raw-secret"));
         }
     }
 
