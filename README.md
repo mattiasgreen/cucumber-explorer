@@ -33,6 +33,41 @@ Turn your existing, untouched API-driven Cucumber-JVM suite into a self-service 
 | **Postman / Bruno** | No (separate request collections) | Manual folder selection | Drifts from Cucumber CI suite | Request/response viewer | No (duplicate maintenance) |
 | **Synthetic TDaaS (GenRocket / Tonic)** | No | No | No (synthetic / masked DB data) | Data generation UI | No (heavy data-pipeline setup) |
 
+## Domain Model
+
+Cucumber Explorer is built around ten canonical concepts (defined formally in [GLOSSARY.md](GLOSSARY.md) and enforced mechanically by ArchUnit):
+
+```mermaid
+flowchart LR
+    F[".feature Files (untouched)"] --> C["Catalog"]
+    C -->|"pick Scenario + stop step 1..N\n+ Examples / DataTable / DocString overrides"| S["Slice"]
+    P["Profile (optional pre-fill)"] --> RP["Run Parameters\n(Global, Tag, Step-Text, DataTable)"]
+    S -->|"ParameterResolver"| RP
+    RP -->|"optional pre-run or on-demand"| B["Baseline\n(idempotent starting state)"]
+    S --> R["Run"]
+    RP --> R
+    B -.->|"converges identities before Run"| R
+    R -->|"binds Run-scoped"| RC["Run Context\n(ExplorerContext.current)"]
+    RC -->|"reads params, checks Teardown"| SD["Existing Cucumber Step Defs\n& Bridge Hooks"]
+    SD -->|"optional @After disposal\n(off by default in Explorer)"| T["Teardown"]
+    SD -->|"record() / recordLink()"| A["Artifacts"]
+    A --> H["Handoff Card\n(copyable IDs & deep links)"]
+```
+
+- **Catalog** — Read-only index of Cucumber features, rules, and scenarios discovered from configured `.feature` sources (surfacing syntax errors gracefully without crashing).
+- **Slice** — An in-memory prefix (`1..N`) of a scenario's unified executable steps (including `Background`s), with optional `Examples`, `DataTable`, and `DocString` overrides and all inherited tags preserved.
+- **Run Parameter** & **Profile** — Typed runtime inputs (`STRING`, `BOOLEAN`, `SINGLE_SELECT`, `MULTI_SELECT`, `STRING_LIST`, `SECRET`) resolved dynamically against the active **Slice**, optionally pre-filled in one click by a named **Profile**.
+- **Baseline** — A declared, idempotent starting data state (e.g., zero open loans or claims) to which selected identities can be converged on demand or before a **Run** via `BaselineCallback`.
+- **Run** & **Run Context** — A single execution of a full scenario or **Slice**, exposing **Run**-scoped parameter values, **Teardown** status, logging, and **Artifact** recording through `ExplorerContext.current()`.
+- **Teardown** — Post-**Run** disposal in consumer `@After` hooks (`true` by default in CI; `false` by default in Explorer so created state stays alive to inspect).
+- **Artifact** & **Handoff Card** — Named copyable values and clickable deep links recorded during a **Run** and presented to the tester on completion (or partial failure).
+
+### Architecture Decision Records
+
+- [ADR 0001 — Static `ExplorerContext.current()` Accessor with Safe CI Defaults](docs/adr/0001-static-explorer-context-with-ci-defaults.md)
+- [ADR 0002 — Embedded JDK `HttpServer` and Pure-Java JSON Codec (Zero Framework Runtime Dependencies)](docs/adr/0002-embedded-jdk-httpserver-zero-framework-deps.md)
+- [ADR 0003 — Declarative Baseline Convergence Over Imperative Teardown](docs/adr/0003-declarative-baseline-over-imperative-teardown.md)
+
 ## Architecture
 
 - **Tiny zero-dep API (`cucumber-explorer-api`):** Zero transitive dependencies (`ExplorerContext`, `RunContext`, `RunParameter`, `ParameterResolver`, `Profile`, `BaselineCallback`, `Artifact`, `Secret<T>`, `ExplorerLogBridge`). Safe on every CI classpath.
