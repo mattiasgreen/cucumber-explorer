@@ -15,7 +15,8 @@ public record RunRequest(
         int stopAtStep,
         SliceOverrides overrides,
         Map<String, Object> submittedParameters,
-        boolean teardownEnabled) {
+        boolean teardownEnabled,
+        boolean resetToBaselineBeforeRun) {
 
     public RunRequest {
         Objects.requireNonNull(featureUri, "featureUri");
@@ -33,8 +34,19 @@ public record RunRequest(
         submittedParameters = Collections.unmodifiableMap(copy);
     }
 
+    public RunRequest(
+            String featureUri,
+            int scenarioIndex,
+            int stopAtStep,
+            SliceOverrides overrides,
+            Map<String, Object> submittedParameters,
+            boolean teardownEnabled) {
+        this(featureUri, scenarioIndex, stopAtStep, overrides, submittedParameters, teardownEnabled, false);
+    }
+
     public static RunRequest exploratory(
             String featureUri, int scenarioIndex, int stopAtStep, Map<String, Object> submittedParameters) {
-        return new RunRequest(featureUri, scenarioIndex, stopAtStep, SliceOverrides.none(), submittedParameters, false);
+        return new RunRequest(
+                featureUri, scenarioIndex, stopAtStep, SliceOverrides.none(), submittedParameters, false, false);
     }
 }

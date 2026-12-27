@@ -12,9 +12,9 @@ import {
   fetchCatalog,
   fetchDiagnostics,
   fetchVersion,
+  postBaseline,
   postCancelRun,
   postPreview,
-  postTeardown,
   startRunStream,
 } from './api.js';
 import { bindEvents, renderApp } from './render.js';
@@ -235,13 +235,13 @@ export function bootApp() {
       return;
     }
 
-    if (type === 'POST_TEARDOWN') {
+    if (type === 'POST_BASELINE') {
       const paramValues = /** @type {!Object<string, *>} */ (payload['paramValues'] || {});
-      postTeardown(paramValues)
-        .then((data) => dispatch({ type: 'TEARDOWN_SUCCEEDED', data }))
+      postBaseline(paramValues)
+        .then((data) => dispatch({ type: 'BASELINE_SUCCEEDED', data }))
         .catch((err) =>
           dispatch({
-            type: 'TEARDOWN_FAILED',
+            type: 'BASELINE_FAILED',
             error: err instanceof Error ? err.message : String(err),
           })
         );

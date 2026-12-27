@@ -65,23 +65,29 @@
         <div id="paramsForm" data-testid="params-form"></div>
 
         <div class="run-controls-bar">
-          <label class="teardown-label">
-            <input type="checkbox" id="teardownToggle" data-testid="teardown-toggle">
-            <span>Run Teardown (<code>@After</code>)</span>
-          </label>
+          <div class="run-toggles">
+            <label class="teardown-label">
+              <input type="checkbox" id="teardownToggle" data-testid="teardown-toggle">
+              <span>Run Teardown (<code>@After</code>)</span>
+            </label>
+            <label class="teardown-label" id="baselineBeforeRunWrap" hidden>
+              <input type="checkbox" id="baselineBeforeRunToggle" data-testid="baseline-before-run-toggle">
+              <span>Reset to Baseline before Run</span>
+            </label>
+          </div>
           <div class="run-btn-group">
-            <button type="button" class="btn btn-danger" id="teardownNowBtn" data-testid="teardown-now-btn" hidden>Teardown Now</button>
+            <button type="button" class="btn btn-danger" id="baselineResetBtn" data-testid="baseline-reset-btn" hidden>Reset to Baseline</button>
             <button type="button" class="btn btn-danger" id="cancelBtn" data-testid="cancel-run-btn" hidden>Cancel Run</button>
             <button type="button" class="btn btn-primary" id="runBtn" data-testid="run-slice-btn" disabled>Run Slice</button>
           </div>
         </div>
       </div>
 
-      <div class="card" id="teardownOutcomeCard" data-testid="teardown-outcome-card" hidden>
-        <h2 class="card-heading">On-Demand Teardown</h2>
-        <div id="teardownBanner" data-testid="teardown-banner"></div>
-        <div id="teardownArtifactsList" data-testid="teardown-artifacts-list"></div>
-        <div class="logs-list teardown-logs-list" id="teardownLogsList" data-testid="teardown-logs-list" hidden></div>
+      <div class="card" id="baselineOutcomeCard" data-testid="baseline-outcome-card" hidden>
+        <h2 class="card-heading">Baseline Convergence</h2>
+        <div id="baselineBanner" data-testid="baseline-banner"></div>
+        <div id="baselineArtifactsList" data-testid="baseline-artifacts-list"></div>
+        <div class="logs-list baseline-logs-list" id="baselineLogsList" data-testid="baseline-logs-list" hidden></div>
       </div>
 
       <div class="card" id="handoffCard" data-testid="handoff-card" hidden>
@@ -115,13 +121,13 @@
       data-testid="copy-diagnostics-btn">Copy Anonymized Diagnostic Report</button>
   </footer>
 
-  <dialog class="teardown-dialog" id="teardownDialog" data-testid="teardown-dialog" aria-labelledby="teardownDialogTitle">
-    <h2 class="dialog-title" id="teardownDialogTitle">Confirm Stateless Teardown</h2>
-    <p class="dialog-subtitle" id="teardownDialogSource" data-testid="teardown-dialog-source"></p>
-    <div class="dialog-params" id="teardownDialogParams" data-testid="teardown-dialog-params"></div>
+  <dialog class="baseline-dialog" id="baselineDialog" data-testid="baseline-dialog" aria-labelledby="baselineDialogTitle">
+    <h2 class="dialog-title" id="baselineDialogTitle">Confirm Reset to Baseline</h2>
+    <p class="dialog-subtitle" id="baselineDialogSource" data-testid="baseline-dialog-source"></p>
+    <div class="dialog-params" id="baselineDialogParams" data-testid="baseline-dialog-params"></div>
     <div class="dialog-actions">
-      <button type="button" class="btn" id="teardownCancelBtn" data-testid="teardown-cancel-btn">Cancel</button>
-      <button type="button" class="btn btn-danger" id="teardownConfirmBtn" data-testid="teardown-confirm-btn">Confirm Teardown</button>
+      <button type="button" class="btn" id="baselineCancelBtn" data-testid="baseline-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="baselineConfirmBtn" data-testid="baseline-confirm-btn">Confirm Reset to Baseline</button>
     </div>
   </dialog>
 

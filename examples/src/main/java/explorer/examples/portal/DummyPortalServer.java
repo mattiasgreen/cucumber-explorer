@@ -95,8 +95,8 @@ public final class DummyPortalServer implements AutoCloseable {
             handleClaimsApi(exchange, method, path);
         } else if ("DELETE".equals(method) && path.startsWith("/api/teardown/")) {
             handleTeardown(exchange, path.substring("/api/teardown/".length()));
-        } else if ("POST".equals(method) && "/api/teardown-by-identities".equals(path)) {
-            handleTeardownByIdentities(exchange);
+        } else if ("POST".equals(method) && "/api/baseline".equals(path)) {
+            handleResetToBaseline(exchange);
         } else {
             PortalHttpCodec.sendJson(exchange, 404, "{\"error\":\"not_found\"}");
         }
@@ -233,11 +233,11 @@ public final class DummyPortalServer implements AutoCloseable {
         PortalHttpCodec.sendJson(exchange, removed ? 200 : 404, "{\"tornDown\":" + removed + "}");
     }
 
-    private void handleTeardownByIdentities(HttpExchange exchange) throws IOException {
+    private void handleResetToBaseline(HttpExchange exchange) throws IOException {
         Map<String, String> body = PortalHttpCodec.parseForm(PortalHttpCodec.readBody(exchange));
         String raw = body.getOrDefault("identities", "");
         Set<String> ids = raw.isBlank() ? Set.of() : Set.of(raw.split(","));
-        PortalStore.TeardownCounts counts = store.teardownByIdentities(ids);
+        PortalStore.BaselineCounts counts = store.resetToBaseline(ids);
         String json = "{\"removedLoans\":" + counts.removedLoans()
                 + ",\"removedClaims\":" + counts.removedClaims() + "}";
         PortalHttpCodec.sendJson(exchange, 200, json);

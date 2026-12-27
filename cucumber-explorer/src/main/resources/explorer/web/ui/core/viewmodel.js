@@ -5,6 +5,8 @@
 
 import {
   ArtifactItem,
+  BaselineModalState,
+  BaselineOutcomeState,
   CatalogData,
   CatalogExampleRow,
   CatalogFeature,
@@ -18,8 +20,6 @@ import {
   ProjectedParameter,
   RecentRunEntry,
   StepRunStatus,
-  TeardownModalState,
-  TeardownOutcomeState,
   VersionInfo,
 } from './model.js';
 
@@ -121,10 +121,11 @@ export let RunVm;
  *   secretParamNames: !Array<string>,
  *   hasValidationErrors: boolean,
  *   teardownEnabled: boolean,
- *   teardownSupported: boolean,
- *   canTeardownNow: boolean,
- *   teardownModal: ?TeardownModalState,
- *   teardownOutcome: !TeardownOutcomeState,
+ *   resetToBaselineBeforeRun: boolean,
+ *   baselineSupported: boolean,
+ *   canResetBaseline: boolean,
+ *   baselineModal: ?BaselineModalState,
+ *   baselineOutcome: !BaselineOutcomeState,
  *   recentRuns: !Array<!RecentRunEntry>,
  *   run: !RunVm,
  *   versionBadgeText: string,
@@ -520,8 +521,8 @@ export function viewModel(state) {
   const versionTitle = versionData
     ? `Version ${versionData.version} (${versionData.gitSha}) · Built ${versionData.buildTime} · Java ${versionData.javaVersion} · ${versionData.os}`
     : 'Build provenance unavailable';
-  const teardownSupported = Boolean(catalog && catalog.teardownSupported);
-  const canTeardownNow = teardownSupported && state.teardownOutcome.kind !== 'running';
+  const baselineSupported = Boolean(catalog && catalog.baselineSupported);
+  const canResetBaseline = baselineSupported && state.baselineOutcome.kind !== 'running';
 
   return {
     catalogStatus: state.catalog.kind,
@@ -546,10 +547,11 @@ export function viewModel(state) {
     secretParamNames,
     hasValidationErrors,
     teardownEnabled: state.teardownEnabled,
-    teardownSupported,
-    canTeardownNow,
-    teardownModal: state.teardownModal,
-    teardownOutcome: state.teardownOutcome,
+    resetToBaselineBeforeRun: state.resetToBaselineBeforeRun,
+    baselineSupported,
+    canResetBaseline,
+    baselineModal: state.baselineModal,
+    baselineOutcome: state.baselineOutcome,
     recentRuns: state.recentRuns,
     run: buildRunVm(state, selectedScenario),
     versionBadgeText,

@@ -6,13 +6,13 @@
 
 import {
   ArtifactItem,
+  BaselineModalState,
+  BaselineOutcomeState,
   CatalogParseError,
   CatalogProfile,
   CatalogScenario,
   LogEntry,
   RecentRunEntry,
-  TeardownModalState,
-  TeardownOutcomeState,
 } from '../core/model.js';
 import {
   ExampleColumnVm,
@@ -39,13 +39,15 @@ export const DOM_IDS = {
   profileBar: 'profileBar',
   paramsForm: 'paramsForm',
   teardownToggle: 'teardownToggle',
-  teardownNowBtn: 'teardownNowBtn',
+  baselineBeforeRunWrap: 'baselineBeforeRunWrap',
+  baselineBeforeRunToggle: 'baselineBeforeRunToggle',
+  baselineResetBtn: 'baselineResetBtn',
   runBtn: 'runBtn',
   cancelBtn: 'cancelBtn',
-  teardownOutcomeCard: 'teardownOutcomeCard',
-  teardownBanner: 'teardownBanner',
-  teardownArtifactsList: 'teardownArtifactsList',
-  teardownLogsList: 'teardownLogsList',
+  baselineOutcomeCard: 'baselineOutcomeCard',
+  baselineBanner: 'baselineBanner',
+  baselineArtifactsList: 'baselineArtifactsList',
+  baselineLogsList: 'baselineLogsList',
   handoffCard: 'handoffCard',
   runBanner: 'runBanner',
   artifactsList: 'artifactsList',
@@ -56,11 +58,11 @@ export const DOM_IDS = {
   recentRunsCount: 'recentRunsCount',
   recentClearBtn: 'recentClearBtn',
   recentRunsList: 'recentRunsList',
-  teardownDialog: 'teardownDialog',
-  teardownDialogSource: 'teardownDialogSource',
-  teardownDialogParams: 'teardownDialogParams',
-  teardownCancelBtn: 'teardownCancelBtn',
-  teardownConfirmBtn: 'teardownConfirmBtn',
+  baselineDialog: 'baselineDialog',
+  baselineDialogSource: 'baselineDialogSource',
+  baselineDialogParams: 'baselineDialogParams',
+  baselineCancelBtn: 'baselineCancelBtn',
+  baselineConfirmBtn: 'baselineConfirmBtn',
   versionBadge: 'versionBadge',
   copyDiagnosticsBtn: 'copyDiagnosticsBtn',
   toast: 'toast',
@@ -725,6 +727,18 @@ export function renderApp(vm) {
     teardownToggle.checked = vm.teardownEnabled;
   }
 
+  const baselineBeforeRunWrap = byId(DOM_IDS.baselineBeforeRunWrap);
+  const baselineBeforeRunToggle = byId(DOM_IDS.baselineBeforeRunToggle);
+  if (baselineBeforeRunWrap && baselineBeforeRunToggle instanceof HTMLInputElement) {
+    if (vm.baselineSupported) {
+      baselineBeforeRunWrap.removeAttribute('hidden');
+      baselineBeforeRunToggle.checked = vm.resetToBaselineBeforeRun;
+    } else {
+      baselineBeforeRunWrap.setAttribute('hidden', '');
+      baselineBeforeRunToggle.checked = false;
+    }
+  }
+
   const runBtn = byId(DOM_IDS.runBtn);
   if (runBtn instanceof HTMLButtonElement) {
     runBtn.textContent = vm.run.isRunning
@@ -743,22 +757,22 @@ export function renderApp(vm) {
     }
   }
 
-  const teardownNowBtn = byId(DOM_IDS.teardownNowBtn);
-  if (teardownNowBtn instanceof HTMLButtonElement) {
-    if (vm.teardownSupported) {
-      teardownNowBtn.removeAttribute('hidden');
-      teardownNowBtn.disabled = !vm.canTeardownNow;
-      teardownNowBtn.textContent =
-        vm.teardownOutcome.kind === 'running' ? 'Tearing down...' : 'Teardown Now';
+  const baselineResetBtn = byId(DOM_IDS.baselineResetBtn);
+  if (baselineResetBtn instanceof HTMLButtonElement) {
+    if (vm.baselineSupported) {
+      baselineResetBtn.removeAttribute('hidden');
+      baselineResetBtn.disabled = !vm.canResetBaseline;
+      baselineResetBtn.textContent =
+        vm.baselineOutcome.kind === 'running' ? 'Resetting...' : 'Reset to Baseline';
     } else {
-      teardownNowBtn.setAttribute('hidden', '');
+      baselineResetBtn.setAttribute('hidden', '');
     }
   }
 
-  renderTeardownOutcome(vm.teardownOutcome);
+  renderBaselineOutcome(vm.baselineOutcome);
   renderRunOutputs(vm.run);
-  renderRecentRuns(vm.recentRuns, vm.teardownSupported, vm.canTeardownNow);
-  renderTeardownDialog(vm.teardownModal);
+  renderRecentRuns(vm.recentRuns, vm.baselineSupported, vm.canResetBaseline);
+  renderBaselineDialog(vm.baselineModal);
 
   const versionBadge = byId(DOM_IDS.versionBadge);
   if (versionBadge) {
@@ -778,13 +792,13 @@ export function renderApp(vm) {
 }
 
 /**
- * @param {!TeardownOutcomeState} outcome
+ * @param {!BaselineOutcomeState} outcome
  */
-function renderTeardownOutcome(outcome) {
-  const card = byId(DOM_IDS.teardownOutcomeCard);
-  const banner = byId(DOM_IDS.teardownBanner);
-  const artifactsEl = byId(DOM_IDS.teardownArtifactsList);
-  const logsEl = byId(DOM_IDS.teardownLogsList);
+function renderBaselineOutcome(outcome) {
+  const card = byId(DOM_IDS.baselineOutcomeCard);
+  const banner = byId(DOM_IDS.baselineBanner);
+  const artifactsEl = byId(DOM_IDS.baselineArtifactsList);
+  const logsEl = byId(DOM_IDS.baselineLogsList);
   if (!card || !banner || !artifactsEl || !logsEl) {
     return;
   }
@@ -794,13 +808,13 @@ function renderTeardownOutcome(outcome) {
   }
   card.removeAttribute('hidden');
   let tone = 'running';
-  let text = 'Running stateless teardown...';
+  let text = 'Converging to Baseline...';
   if (outcome.kind === 'succeeded') {
     tone = 'passed';
-    text = 'Teardown SUCCEEDED';
+    text = 'Baseline Reset SUCCEEDED';
   } else if (outcome.kind === 'failed') {
     tone = 'failed';
-    text = outcome.error ? `Teardown FAILED — ${outcome.error}` : 'Teardown FAILED';
+    text = outcome.error ? `Baseline Reset FAILED — ${outcome.error}` : 'Baseline Reset FAILED';
   }
   banner.innerHTML = `<div class="run-banner tone-${escapeHtml(tone)}">${escapeHtml(text)}</div>`;
   artifactsEl.innerHTML = outcome.artifacts.length > 0 ? renderArtifactsHtml(outcome.artifacts) : '';
@@ -815,10 +829,10 @@ function renderTeardownOutcome(outcome) {
 
 /**
  * @param {!Array<!RecentRunEntry>} entries
- * @param {boolean} teardownSupported
- * @param {boolean} canTeardownNow
+ * @param {boolean} baselineSupported
+ * @param {boolean} canResetBaseline
  */
-function renderRecentRuns(entries, teardownSupported, canTeardownNow) {
+function renderRecentRuns(entries, baselineSupported, canResetBaseline) {
   const countEl = byId(DOM_IDS.recentRunsCount);
   const clearBtn = byId(DOM_IDS.recentClearBtn);
   const listEl = byId(DOM_IDS.recentRunsList);
@@ -844,13 +858,13 @@ function renderRecentRuns(entries, teardownSupported, canTeardownNow) {
             `<a class="artifact-link" href="${escapeHtml(sanitizeHref(art.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(art.label || art.url)} &#x2197;</a>`
         )
         .join('');
-      const teardownBtnHtml = teardownSupported
+      const baselineBtnHtml = baselineSupported
         ? `<button type="button"
             class="btn btn-subtle btn-danger"
-            ${canTeardownNow ? '' : 'disabled'}
-            data-action="recent-teardown"
+            ${canResetBaseline ? '' : 'disabled'}
+            data-action="recent-baseline"
             data-run-id="${escapeHtml(entry.id)}"
-            data-testid="recent-teardown-btn">Teardown</button>`
+            data-testid="recent-baseline-btn">Reset Baseline</button>`
         : '';
       return `<div class="recent-run-item" data-testid="recent-run-item">
         <div class="recent-run-header">
@@ -865,7 +879,7 @@ function renderRecentRuns(entries, teardownSupported, canTeardownNow) {
             data-action="recent-load"
             data-run-id="${escapeHtml(entry.id)}"
             data-testid="recent-load-btn">Load</button>
-          ${teardownBtnHtml}
+          ${baselineBtnHtml}
         </div>
       </div>`;
     })
@@ -873,12 +887,12 @@ function renderRecentRuns(entries, teardownSupported, canTeardownNow) {
 }
 
 /**
- * @param {?TeardownModalState} modal
+ * @param {?BaselineModalState} modal
  */
-function renderTeardownDialog(modal) {
-  const dialog = byId(DOM_IDS.teardownDialog);
-  const sourceEl = byId(DOM_IDS.teardownDialogSource);
-  const paramsEl = byId(DOM_IDS.teardownDialogParams);
+function renderBaselineDialog(modal) {
+  const dialog = byId(DOM_IDS.baselineDialog);
+  const sourceEl = byId(DOM_IDS.baselineDialogSource);
+  const paramsEl = byId(DOM_IDS.baselineDialogParams);
   if (!(dialog instanceof HTMLDialogElement) || !sourceEl || !paramsEl) {
     return;
   }
@@ -965,16 +979,16 @@ export function bindEvents(dispatch) {
       dispatch({ type: 'CANCEL_RUN' });
       return;
     }
-    if (id === DOM_IDS.teardownNowBtn) {
-      dispatch({ type: 'OPEN_TEARDOWN_MODAL' });
+    if (id === DOM_IDS.baselineResetBtn) {
+      dispatch({ type: 'OPEN_BASELINE_MODAL' });
       return;
     }
-    if (id === DOM_IDS.teardownCancelBtn) {
-      dispatch({ type: 'CLOSE_TEARDOWN_MODAL' });
+    if (id === DOM_IDS.baselineCancelBtn) {
+      dispatch({ type: 'CLOSE_BASELINE_MODAL' });
       return;
     }
-    if (id === DOM_IDS.teardownConfirmBtn) {
-      dispatch({ type: 'CONFIRM_TEARDOWN' });
+    if (id === DOM_IDS.baselineConfirmBtn) {
+      dispatch({ type: 'CONFIRM_BASELINE' });
       return;
     }
     if (id === DOM_IDS.recentClearBtn) {
@@ -1029,19 +1043,19 @@ export function bindEvents(dispatch) {
         type: 'LOAD_RECENT_RUN',
         id: target.getAttribute('data-run-id') || '',
       });
-    } else if (action === 'recent-teardown') {
+    } else if (action === 'recent-baseline') {
       dispatch({
-        type: 'TEARDOWN_RECENT_RUN',
+        type: 'BASELINE_RECENT_RUN',
         id: target.getAttribute('data-run-id') || '',
       });
     }
   });
 
-  const dialog = byId(DOM_IDS.teardownDialog);
+  const dialog = byId(DOM_IDS.baselineDialog);
   if (dialog instanceof HTMLDialogElement) {
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      dispatch({ type: 'CLOSE_TEARDOWN_MODAL' });
+      dispatch({ type: 'CLOSE_BASELINE_MODAL' });
     });
   }
 
@@ -1052,6 +1066,10 @@ export function bindEvents(dispatch) {
     }
     if (target.id === DOM_IDS.teardownToggle && target instanceof HTMLInputElement) {
       dispatch({ type: 'SET_TEARDOWN', enabled: target.checked });
+      return;
+    }
+    if (target.id === DOM_IDS.baselineBeforeRunToggle && target instanceof HTMLInputElement) {
+      dispatch({ type: 'SET_RESET_BASELINE_BEFORE_RUN', enabled: target.checked });
       return;
     }
     const action = target.getAttribute('data-action');

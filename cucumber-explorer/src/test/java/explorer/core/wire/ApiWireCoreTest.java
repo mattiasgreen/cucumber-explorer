@@ -18,10 +18,10 @@ import explorer.core.common.BuildProvenance;
 import explorer.core.diagnostics.FlightRecorderState;
 import explorer.core.json.JsonCodec;
 import explorer.core.json.JsonValue;
+import explorer.core.run.BaselineOutcome;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunRejection;
 import explorer.core.run.StepStatus;
-import explorer.core.run.TeardownOutcome;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -201,15 +201,24 @@ class ApiWireCoreTest {
                   "dataTableOverrides": {"1": [["a", "b"]]},
                   "docStringOverrides": {"2": "hello"},
                   "paramValues": {"env": "qa"},
-                  "teardownEnabled": true
+                  "teardownEnabled": true,
+                  "resetToBaselineBeforeRun": true
                 }
                 """,
                 SAMPLE_CATALOG);
         ApiPayloads.RunParseOutcome.Parsed parsed = assertInstanceOf(ApiPayloads.RunParseOutcome.Parsed.class, ok);
         assertEquals(3, parsed.request().stopAtStep());
         assertTrue(parsed.request().teardownEnabled());
+        assertTrue(parsed.request().resetToBaselineBeforeRun());
         assertEquals(List.of(List.of("a", "b")), parsed.request().overrides().dataTableOverrides().get(1));
         assertEquals("hello", parsed.request().overrides().docStringOverrides().get(2));
+
+        ApiPayloads.RunParseOutcome defaultFlags = ApiPayloads.parseRunRequest(
+                "{\"featureUri\":\"classpath:orders.feature\",\"scenarioIndex\":0}", SAMPLE_CATALOG);
+        ApiPayloads.RunParseOutcome.Parsed parsedDefaults =
+                assertInstanceOf(ApiPayloads.RunParseOutcome.Parsed.class, defaultFlags);
+        assertFalse(parsedDefaults.request().teardownEnabled());
+        assertFalse(parsedDefaults.request().resetToBaselineBeforeRun());
 
         assertInstanceOf(ApiPayloads.RunParseOutcome.Invalid.class, ApiPayloads.parseRunRequest("{", SAMPLE_CATALOG));
         assertInstanceOf(
@@ -227,43 +236,43 @@ class ApiWireCoreTest {
     }
 
     @Test
-    void parsesTeardownRequestsAndSerializesTeardownOutcomeAndCatalogSupportFlag() {
-        ApiPayloads.TeardownParseOutcome ok =
-                ApiPayloads.parseTeardownRequest("{\"paramValues\":{\"customerId\":\"CUST-1\",\"tags\":[\"a\"]}}");
-        ApiPayloads.TeardownParseOutcome.Parsed parsed =
-                assertInstanceOf(ApiPayloads.TeardownParseOutcome.Parsed.class, ok);
+    void parsesBaselineRequestsAndSerializesBaselineOutcomeAndCatalogSupportFlag() {
+        ApiPayloads.BaselineParseOutcome ok =
+                ApiPayloads.parseBaselineRequest("{\"paramValues\":{\"customerId\":\"CUST-1\",\"tags\":[\"a\"]}}");
+        ApiPayloads.BaselineParseOutcome.Parsed parsed =
+                assertInstanceOf(ApiPayloads.BaselineParseOutcome.Parsed.class, ok);
         assertEquals("CUST-1", parsed.paramValues().get("customerId"));
         assertEquals(List.of("a"), parsed.paramValues().get("tags"));
 
-        ApiPayloads.TeardownParseOutcome emptyOk = ApiPayloads.parseTeardownRequest("{}");
-        assertTrue(assertInstanceOf(ApiPayloads.TeardownParseOutcome.Parsed.class, emptyOk)
+        ApiPayloads.BaselineParseOutcome emptyOk = ApiPayloads.parseBaselineRequest("{}");
+        assertTrue(assertInstanceOf(ApiPayloads.BaselineParseOutcome.Parsed.class, emptyOk)
                 .paramValues()
                 .isEmpty());
 
-        assertInstanceOf(ApiPayloads.TeardownParseOutcome.Invalid.class, ApiPayloads.parseTeardownRequest("{bad"));
+        assertInstanceOf(ApiPayloads.BaselineParseOutcome.Invalid.class, ApiPayloads.parseBaselineRequest("{bad"));
         assertInstanceOf(
-                ApiPayloads.TeardownParseOutcome.Invalid.class,
-                ApiPayloads.parseTeardownRequest("{\"paramValues\":\"not-an-object\"}"));
+                ApiPayloads.BaselineParseOutcome.Invalid.class,
+                ApiPayloads.parseBaselineRequest("{\"paramValues\":\"not-an-object\"}"));
 
-        TeardownOutcome succeeded = new TeardownOutcome(
+        BaselineOutcome succeeded = new BaselineOutcome(
                 true,
                 List.of(new Artifact.Value("Removed", "3 claims")),
-                List.of(new RunEvent.LogLine("teardown", "INFO", "teardown.test", "Cleaned CUST-1", T0)),
+                List.of(new RunEvent.LogLine("baseline", "INFO", "baseline.test", "Converged CUST-1", T0)),
                 "");
-        JsonValue.JsonObject okJson = ApiPayloads.teardownOutcomeJson(succeeded);
+        JsonValue.JsonObject okJson = ApiPayloads.baselineOutcomeJson(succeeded);
         assertEquals("SUCCEEDED", okJson.string("status").orElseThrow());
         assertEquals(1, okJson.array("artifacts").orElseThrow().elements().size());
         assertEquals(1, okJson.array("logs").orElseThrow().elements().size());
         assertEquals("", okJson.string("error").orElseThrow());
 
-        TeardownOutcome failed = new TeardownOutcome(false, List.of(), List.of(), "Portal unavailable");
-        JsonValue.JsonObject failJson = ApiPayloads.teardownOutcomeJson(failed);
+        BaselineOutcome failed = new BaselineOutcome(false, List.of(), List.of(), "Portal unavailable");
+        JsonValue.JsonObject failJson = ApiPayloads.baselineOutcomeJson(failed);
         assertEquals("FAILED", failJson.string("status").orElseThrow());
         assertEquals("Portal unavailable", failJson.string("error").orElseThrow());
 
         JsonValue.JsonObject catalogSupported = ApiPayloads.catalogJson(SAMPLE_CATALOG, List.of(), true);
-        assertTrue(catalogSupported.booleanValue("teardownSupported").orElseThrow());
+        assertTrue(catalogSupported.booleanValue("baselineSupported").orElseThrow());
         JsonValue.JsonObject catalogUnsupported = ApiPayloads.catalogJson(SAMPLE_CATALOG, List.of(), false);
-        assertFalse(catalogUnsupported.booleanValue("teardownSupported").orElseThrow());
+        assertFalse(catalogUnsupported.booleanValue("baselineSupported").orElseThrow());
     }
 }

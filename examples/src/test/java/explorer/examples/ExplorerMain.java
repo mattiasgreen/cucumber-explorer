@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
 public final class ExplorerMain {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExplorerMain.class);
-    private static final HttpClient TEARDOWN_HTTP = HttpClient.newBuilder()
+    private static final HttpClient BASELINE_HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
 
@@ -117,10 +117,10 @@ public final class ExplorerMain {
                                 "childId.Alice", "DEP-QA-201",
                                 "childId.Bob", "DEP-QA-202",
                                 "childId.Clara", "DEP-QA-203")))
-                .teardownCallback(ExplorerMain::teardownByIdentities);
+                .baselineCallback(ExplorerMain::resetToBaseline);
     }
 
-    static void teardownByIdentities(RunContext ctx) {
+    static void resetToBaseline(RunContext ctx) {
         Set<String> identities = new LinkedHashSet<>();
         ctx.stringParam("customerId").filter(s -> !s.isBlank()).ifPresent(identities::add);
         ctx.stringParam("spouseCustomerId").filter(s -> !s.isBlank()).ifPresent(identities::add);
@@ -131,7 +131,7 @@ public final class ExplorerMain {
         }
         String form = "identities=" + PortalApiClient.encode(String.join(",", identities));
         HttpRequest.Builder req = HttpRequest.newBuilder()
-                .uri(URI.create(PortalRuntime.baseUrl() + "/api/teardown-by-identities"))
+                .uri(URI.create(PortalRuntime.baseUrl() + "/api/baseline"))
                 .timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8));
@@ -142,22 +142,22 @@ public final class ExplorerMain {
 
         HttpResponse<String> resp;
         try {
-            resp = TEARDOWN_HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            resp = BASELINE_HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException ex) {
-            throw new UncheckedIOException("Portal teardown request failed", ex);
+            throw new UncheckedIOException("Portal baseline request failed", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Portal teardown request interrupted", ex);
+            throw new IllegalStateException("Portal baseline request interrupted", ex);
         }
         if (resp.statusCode() != 200) {
-            throw new IllegalStateException("Portal teardown failed with HTTP " + resp.statusCode());
+            throw new IllegalStateException("Portal baseline reset failed with HTTP " + resp.statusCode());
         }
         int removedLoans = PortalApiClient.extractJsonInt(resp.body(), "removedLoans");
         int removedClaims = PortalApiClient.extractJsonInt(resp.body(), "removedClaims");
-        String summary = "Removed " + removedLoans + " loans and " + removedClaims
+        String summary = "Converged to Baseline: removed " + removedLoans + " loans and " + removedClaims
                 + " claims for " + identities.size() + " identities";
-        LOG.info("On-demand teardown completed: {}", summary);
-        ctx.record("Teardown Summary", summary);
+        LOG.info("Baseline convergence completed: {}", summary);
+        ctx.record("Baseline Summary", summary);
     }
 
     static ParameterResolver householdChildrenResolver() {

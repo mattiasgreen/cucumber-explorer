@@ -73,7 +73,7 @@ export let CatalogProfile;
  *   features: !Array<!CatalogFeature>,
  *   parseErrors: !Array<!CatalogParseError>,
  *   profiles: !Array<!CatalogProfile>,
- *   teardownSupported: (boolean|undefined)
+ *   baselineSupported: (boolean|undefined)
  * }}
  */
 export let CatalogData;
@@ -202,7 +202,7 @@ export let ParamDisplayEntry;
  *   sourceLabel: string
  * }}
  */
-export let TeardownModalState;
+export let BaselineModalState;
 
 /**
  * @typedef {{
@@ -212,7 +212,7 @@ export let TeardownModalState;
  *   logs: !Array<!LogEntry>
  * }}
  */
-export let TeardownOutcomeState;
+export let BaselineOutcomeState;
 
 /**
  * @typedef {{
@@ -241,13 +241,14 @@ export let RecentRunEntry;
  *   exampleIndex: number,
  *   stopAtStep: ?number,
  *   teardownEnabled: boolean,
+ *   resetToBaselineBeforeRun: boolean,
  *   exampleOverrides: !Object<string, string>,
  *   dataTableOverrides: !Object<string, !Array<!Array<string>>>,
  *   docStringOverrides: !Object<string, string>,
  *   paramValues: !Object<string, *>,
  *   run: !RunLifecycle,
- *   teardownModal: ?TeardownModalState,
- *   teardownOutcome: !TeardownOutcomeState,
+ *   baselineModal: ?BaselineModalState,
+ *   baselineOutcome: !BaselineOutcomeState,
  *   recentRuns: !Array<!RecentRunEntry>,
  *   toast: ?string,
  *   clientErrors: !Array<!ClientError>,
@@ -327,8 +328,8 @@ export function runningRun(runId) {
   };
 }
 
-/** @return {!TeardownOutcomeState} */
-export function idleTeardownOutcome() {
+/** @return {!BaselineOutcomeState} */
+export function idleBaselineOutcome() {
   return {
     kind: 'idle',
     error: '',
@@ -349,13 +350,14 @@ export function initialModel() {
     exampleIndex: 0,
     stopAtStep: null,
     teardownEnabled: false,
+    resetToBaselineBeforeRun: false,
     exampleOverrides: {},
     dataTableOverrides: {},
     docStringOverrides: {},
     paramValues: {},
     run: idleRun(),
-    teardownModal: null,
-    teardownOutcome: idleTeardownOutcome(),
+    baselineModal: null,
+    baselineOutcome: idleBaselineOutcome(),
     recentRuns: [],
     toast: null,
     clientErrors: [],

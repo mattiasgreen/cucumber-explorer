@@ -140,11 +140,12 @@ public final class ParameterEngine {
     }
 
     /**
-     * Prepares submitted parameters for stateless on-demand Teardown: wraps any parameter declared
-     * as {@link RunParameter.Type#SECRET} by any resolver across {@code probeSlices} in
-     * {@link Secret}, while preserving all other submitted parameters as immutable values.
+     * Prepares submitted parameters for stateless on-demand Baseline convergence: wraps any
+     * parameter declared as {@link RunParameter.Type#SECRET} by any resolver across
+     * {@code probeSlices} in {@link Secret}, while preserving all other submitted parameters as
+     * immutable values.
      */
-    public static Map<String, Object> prepareTeardownParameters(
+    public static Map<String, Object> prepareBaselineParameters(
             List<SliceDescriptor> probeSlices,
             List<ParameterResolver> resolvers,
             Map<String, Object> submittedValues) {

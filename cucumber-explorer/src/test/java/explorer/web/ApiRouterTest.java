@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import explorer.api.BaselineCallback;
 import explorer.api.Profile;
 import explorer.api.RunParameter;
-import explorer.api.TeardownCallback;
 import explorer.core.catalog.FeatureText;
 import explorer.core.common.BuildProvenance;
 import explorer.core.json.JsonCodec;
@@ -55,7 +55,7 @@ class ApiRouterTest {
     }
 
     private ApiRouter createRouter(
-            CucumberRunnerPort runner, int maxConcurrentRuns, java.util.Optional<TeardownCallback> teardownCallback) {
+            CucumberRunnerPort runner, int maxConcurrentRuns, java.util.Optional<BaselineCallback> baselineCallback) {
         ClockPort clock = () -> T0;
         FlightRecorder recorder = new FlightRecorder(clock);
         CatalogLoader loader = new CatalogLoader(() -> List.of(new FeatureText("classpath:demo.feature", FEATURE)));
@@ -66,7 +66,7 @@ class ApiRouterTest {
                         RunParameter.secret("apiToken").global()),
                 List.of(),
                 maxConcurrentRuns,
-                teardownCallback);
+                baselineCallback);
         ExplorerRuntime runtime = new ExplorerRuntime(
                 loader, runner, clock, new FlightRecordingTelemetry(new NoOpTelemetry(), recorder), config);
         RouterConfig routerConfig = new RouterConfig(
@@ -231,50 +231,50 @@ class ApiRouterTest {
     }
 
     @Test
-    void projectsTeardownSupportedAndHandlesPostApiTeardown() {
+    void projectsBaselineSupportedAndHandlesPostApiBaseline() {
         CucumberRunnerPort noop = (runId, slice, ctx, glue, sink) -> RunExecutionOutcome.passedOutcome();
 
-        // Unconfigured -> catalog.teardownSupported=false, POST /api/teardown -> 404
+        // Unconfigured -> catalog.baselineSupported=false, POST /api/baseline -> 404
         ApiRouter unconfigured = createRouter(noop, 2);
         ApiRouter.RouteOutcome.JsonResponse catFalse = assertInstanceOf(
                 ApiRouter.RouteOutcome.JsonResponse.class,
                 unconfigured.route("GET", "/api/catalog", "127.0.0.1:8090", "", ""));
-        assertTrue(catFalse.body().contains("\"teardownSupported\":false"));
+        assertTrue(catFalse.body().contains("\"baselineSupported\":false"));
         ApiRouter.RouteOutcome.JsonResponse notConfigured = assertInstanceOf(
                 ApiRouter.RouteOutcome.JsonResponse.class,
-                unconfigured.route("POST", "/api/teardown", "127.0.0.1:8090", "", "{\"paramValues\":{}}"));
+                unconfigured.route("POST", "/api/baseline", "127.0.0.1:8090", "", "{\"paramValues\":{}}"));
         assertEquals(404, notConfigured.status());
 
-        // Configured -> catalog.teardownSupported=true, invalid JSON -> 400, valid -> 200
+        // Configured -> catalog.baselineSupported=true, invalid JSON -> 400, valid -> 200
         ApiRouter configured = createRouter(
                 noop,
                 2,
                 java.util.Optional.of(ctx -> {
-                    ctx.log("Tearing down " + ctx.stringParam("customerId", "none"));
-                    ctx.record("Teardown Summary", "Cleaned 2 records");
+                    ctx.log("Converging baseline for " + ctx.stringParam("customerId", "none"));
+                    ctx.record("Baseline Summary", "Converged 2 records");
                 }));
         ApiRouter.RouteOutcome.JsonResponse catTrue = assertInstanceOf(
                 ApiRouter.RouteOutcome.JsonResponse.class,
                 configured.route("GET", "/api/catalog", "127.0.0.1:8090", "", ""));
-        assertTrue(catTrue.body().contains("\"teardownSupported\":true"));
+        assertTrue(catTrue.body().contains("\"baselineSupported\":true"));
 
         ApiRouter.RouteOutcome.JsonResponse badReq = assertInstanceOf(
                 ApiRouter.RouteOutcome.JsonResponse.class,
-                configured.route("POST", "/api/teardown", "127.0.0.1:8090", "", "{bad"));
+                configured.route("POST", "/api/baseline", "127.0.0.1:8090", "", "{bad"));
         assertEquals(400, badReq.status());
 
         ApiRouter.RouteOutcome.JsonResponse okResp = assertInstanceOf(
                 ApiRouter.RouteOutcome.JsonResponse.class,
                 configured.route(
                         "POST",
-                        "/api/teardown",
+                        "/api/baseline",
                         "127.0.0.1:8090",
                         "",
                         "{\"paramValues\":{\"customerId\":\"CUST-9\",\"apiToken\":\"secret-xyz\"}}"));
         assertEquals(200, okResp.status());
         assertTrue(okResp.body().contains("\"status\":\"SUCCEEDED\""));
-        assertTrue(okResp.body().contains("Cleaned 2 records"));
-        assertTrue(okResp.body().contains("Tearing down CUST-9"));
+        assertTrue(okResp.body().contains("Converged 2 records"));
+        assertTrue(okResp.body().contains("Converging baseline for CUST-9"));
         assertFalse(okResp.body().contains("secret-xyz"));
     }
 }

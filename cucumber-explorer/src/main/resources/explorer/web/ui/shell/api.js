@@ -91,20 +91,20 @@ export async function postCancelRun(runId) {
 }
 
 /**
- * Invokes stateless on-demand Teardown via POST ./api/teardown.
+ * Invokes stateless on-demand Baseline convergence via POST ./api/baseline.
  *
  * @param {!Object<string, *>} paramValues
  * @return {!Promise<!Object<string, *>>}
  */
-export async function postTeardown(paramValues) {
-  const resp = await fetch('./api/teardown', {
+export async function postBaseline(paramValues) {
+  const resp = await fetch('./api/baseline', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paramValues }),
   });
   const parsed = await parseJsonSafe(resp);
   if (!resp.ok) {
-    throw new Error(String(parsed['error'] || `Teardown failed (HTTP ${resp.status})`));
+    throw new Error(String(parsed['error'] || `Baseline reset failed (HTTP ${resp.status})`));
   }
   return parsed;
 }

@@ -473,63 +473,72 @@ test('parseRecentRuns recovers cleanly from corrupt JSON, wrong schemaVersion, a
   assert.equal(parsed[0].paramValues['apiToken'], undefined);
 });
 
-test('Teardown dialog statechart gates on teardownSupported, excludes SECRET from modal display, and handles outcomes', () => {
-  const unsupportedCatalog = { ...sampleCatalog(), teardownSupported: false };
+test('Baseline dialog statechart gates on baselineSupported, excludes SECRET from modal display, and handles outcomes and pre-run toggle', () => {
+  const unsupportedCatalog = { ...sampleCatalog(), baselineSupported: false };
   let res = step(initialModel(), { type: 'CATALOG_LOADED', data: unsupportedCatalog });
-  assert.equal(viewModel(res.state).teardownSupported, false);
-  res = step(res.state, { type: 'OPEN_TEARDOWN_MODAL' });
-  assert.equal(res.state.teardownModal, null);
+  assert.equal(viewModel(res.state).baselineSupported, false);
+  assert.equal(viewModel(res.state).resetToBaselineBeforeRun, false);
+  res = step(res.state, { type: 'OPEN_BASELINE_MODAL' });
+  assert.equal(res.state.baselineModal, null);
 
-  const supportedCatalog = { ...sampleCatalog(), teardownSupported: true };
+  const supportedCatalog = { ...sampleCatalog(), baselineSupported: true };
   res = step(res.state, { type: 'CATALOG_LOADED', data: supportedCatalog });
   res = step(res.state, { type: 'PREVIEW_LOADED', data: samplePreview() });
   res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'apiToken', value: 'TOP_SECRET', refreshPreview: false });
   res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'env', value: 'staging', refreshPreview: false });
-  assert.equal(viewModel(res.state).teardownSupported, true);
+  assert.equal(viewModel(res.state).baselineSupported, true);
+
+  // Toggle resetToBaselineBeforeRun -> included in START_RUN body
+  res = step(res.state, { type: 'SET_RESET_BASELINE_BEFORE_RUN', enabled: true });
+  assert.equal(viewModel(res.state).resetToBaselineBeforeRun, true);
+  const runStep = step(res.state, { type: 'START_RUN' });
+  const runEff = runStep.effects.find((e) => e.type === 'START_RUN_SSE');
+  assert.ok(runEff);
+  assert.equal(runEff.payload.body['resetToBaselineBeforeRun'], true);
 
   // Open modal -> displays non-secret params, excludes apiToken from displayEntries
-  res = step(res.state, { type: 'OPEN_TEARDOWN_MODAL' });
-  assert.ok(res.state.teardownModal !== null);
-  assert.ok(res.state.teardownModal.displayEntries.some((e) => e.key === 'env' && e.value === 'staging'));
-  assert.ok(res.state.teardownModal.displayEntries.every((e) => e.key !== 'apiToken'));
+  res = step(res.state, { type: 'OPEN_BASELINE_MODAL' });
+  assert.ok(res.state.baselineModal !== null);
+  assert.ok(res.state.baselineModal.displayEntries.some((e) => e.key === 'env' && e.value === 'staging'));
+  assert.ok(res.state.baselineModal.displayEntries.every((e) => e.key !== 'apiToken'));
 
   // Cancel destroys Bucket 4 modal state
-  res = step(res.state, { type: 'CLOSE_TEARDOWN_MODAL' });
-  assert.equal(res.state.teardownModal, null);
+  res = step(res.state, { type: 'CLOSE_BASELINE_MODAL' });
+  assert.equal(res.state.baselineModal, null);
 
-  // Re-open and confirm -> closes modal, transitions to running, emits POST_TEARDOWN
-  res = step(res.state, { type: 'OPEN_TEARDOWN_MODAL' });
-  res = step(res.state, { type: 'CONFIRM_TEARDOWN' });
-  assert.equal(res.state.teardownModal, null);
-  assert.equal(res.state.teardownOutcome.kind, 'running');
-  assert.equal(viewModel(res.state).canTeardownNow, false);
-  const postEff = res.effects.find((e) => e.type === 'POST_TEARDOWN');
+  // Re-open and confirm -> closes modal, transitions to running, emits POST_BASELINE
+  res = step(res.state, { type: 'OPEN_BASELINE_MODAL' });
+  res = step(res.state, { type: 'CONFIRM_BASELINE' });
+  assert.equal(res.state.baselineModal, null);
+  assert.equal(res.state.baselineOutcome.kind, 'running');
+  assert.equal(viewModel(res.state).canResetBaseline, false);
+  const postEff = res.effects.find((e) => e.type === 'POST_BASELINE');
   assert.ok(postEff);
   assert.equal(postEff.payload.paramValues['env'], 'staging');
 
   // Succeeded outcome updates artifacts and logs
   res = step(res.state, {
-    type: 'TEARDOWN_SUCCEEDED',
+    type: 'BASELINE_SUCCEEDED',
     data: {
       status: 'SUCCEEDED',
-      artifacts: [{ label: 'Teardown Summary', kind: 'VALUE', value: 'Removed 2 claims' }],
-      logs: [{ timestamp: '2026-04-01T12:00:00Z', level: 'INFO', logger: 'teardown', message: 'Cleaned' }],
+      artifacts: [{ label: 'Baseline Summary', kind: 'VALUE', value: 'Converged 2 claims' }],
+      logs: [{ timestamp: '2026-04-01T12:00:00Z', level: 'INFO', logger: 'baseline', message: 'Converged' }],
       error: '',
     },
   });
-  assert.equal(res.state.teardownOutcome.kind, 'succeeded');
-  assert.equal(res.state.teardownOutcome.artifacts[0].value, 'Removed 2 claims');
-  assert.equal(res.state.teardownOutcome.logs.length, 1);
-  assert.equal(viewModel(res.state).canTeardownNow, true);
+  assert.equal(res.state.baselineOutcome.kind, 'succeeded');
+  assert.equal(res.state.baselineOutcome.artifacts[0].value, 'Converged 2 claims');
+  assert.equal(res.state.baselineOutcome.logs.length, 1);
+  assert.equal(viewModel(res.state).canResetBaseline, true);
 
   // Failed outcome captures error
-  res = step(res.state, { type: 'TEARDOWN_FAILED', error: 'HTTP 503' });
-  assert.equal(res.state.teardownOutcome.kind, 'failed');
-  assert.equal(res.state.teardownOutcome.error, 'HTTP 503');
+  res = step(res.state, { type: 'BASELINE_FAILED', error: 'HTTP 503' });
+  assert.equal(res.state.baselineOutcome.kind, 'failed');
+  assert.equal(res.state.baselineOutcome.error, 'HTTP 503');
 });
 
-test('Completed run records Recent Run without SECRET, supports Load, Teardown, and Clear', () => {
-  const supportedCatalog = { ...sampleCatalog(), teardownSupported: true };
+test('Completed run records Recent Run without SECRET, supports Load, Reset Baseline, and Clear', () => {
+  const supportedCatalog = { ...sampleCatalog(), baselineSupported: true };
   let res = step(initialModel(), { type: 'CATALOG_LOADED', data: supportedCatalog });
   res = step(res.state, { type: 'PREVIEW_LOADED', data: samplePreview() });
   res = step(res.state, { type: 'SET_PARAM_VALUE', name: 'env', value: 'staging', refreshPreview: false });
@@ -563,11 +572,11 @@ test('Completed run records Recent Run without SECRET, supports Load, Teardown, 
   assert.equal(res.state.paramValues['env'], 'staging');
   assert.ok(res.effects.some((e) => e.type === 'FETCH_PREVIEW'));
 
-  // TEARDOWN_RECENT_RUN opens confirmation modal with that run's params
-  res = step(res.state, { type: 'TEARDOWN_RECENT_RUN', id: 'run-rec-1' });
-  assert.ok(res.state.teardownModal !== null);
-  assert.ok(res.state.teardownModal.sourceLabel.includes('Slice 1..2'));
-  assert.equal(res.state.teardownModal.params['env'], 'staging');
+  // BASELINE_RECENT_RUN opens confirmation modal with that run's params
+  res = step(res.state, { type: 'BASELINE_RECENT_RUN', id: 'run-rec-1' });
+  assert.ok(res.state.baselineModal !== null);
+  assert.ok(res.state.baselineModal.sourceLabel.includes('Slice 1..2'));
+  assert.equal(res.state.baselineModal.params['env'], 'staging');
 
   // CLEAR_RECENT_RUNS empties history and persists []
   res = step(res.state, { type: 'CLEAR_RECENT_RUNS' });

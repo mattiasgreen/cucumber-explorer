@@ -87,25 +87,28 @@ final class ApiRequestParsers {
             return new ApiPayloads.RunParseOutcome.Invalid("stopAtStep must be an integer");
         }
         boolean teardownEnabled = root.booleanValue("teardownEnabled").orElse(false);
+        boolean resetToBaselineBeforeRun =
+                root.booleanValue("resetToBaselineBeforeRun").orElse(false);
         return new ApiPayloads.RunParseOutcome.Parsed(new RunRequest(
                 featureUriOpt.get(),
                 scenarioIndex,
                 stopStepOpt.get(),
                 overridesOpt.get(),
                 paramValuesOpt.get(),
-                teardownEnabled));
+                teardownEnabled,
+                resetToBaselineBeforeRun));
     }
 
-    static ApiPayloads.TeardownParseOutcome parseTeardownRequest(String rawBody) {
+    static ApiPayloads.BaselineParseOutcome parseBaselineRequest(String rawBody) {
         Optional<JsonObject> rootOpt = parseJsonObject(rawBody);
         if (rootOpt.isEmpty()) {
-            return new ApiPayloads.TeardownParseOutcome.Invalid("Request body must be a valid JSON object");
+            return new ApiPayloads.BaselineParseOutcome.Invalid("Request body must be a valid JSON object");
         }
         Optional<Map<String, Object>> paramValuesOpt = parseParamValues(rootOpt.get());
         if (paramValuesOpt.isEmpty()) {
-            return new ApiPayloads.TeardownParseOutcome.Invalid("paramValues must be a JSON object");
+            return new ApiPayloads.BaselineParseOutcome.Invalid("paramValues must be a JSON object");
         }
-        return new ApiPayloads.TeardownParseOutcome.Parsed(paramValuesOpt.get());
+        return new ApiPayloads.BaselineParseOutcome.Parsed(paramValuesOpt.get());
     }
 
     private static Optional<Integer> resolveRunStopStep(

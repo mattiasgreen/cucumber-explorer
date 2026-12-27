@@ -1,10 +1,11 @@
 package explorer.shell;
 
+import explorer.api.BaselineCallback;
 import explorer.api.ExplorerContext;
 import explorer.api.RunContext;
-import explorer.api.TeardownCallback;
 import explorer.core.catalog.BuiltSlice;
 import explorer.core.run.ActiveRuns;
+import explorer.core.run.BaselineOutcome;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunExecutionOutcome;
 import explorer.core.run.RunMetadata;
@@ -15,7 +16,6 @@ import explorer.core.run.RunState;
 import explorer.core.run.RunStateMachine;
 import explorer.core.run.RunSubmission;
 import explorer.core.run.RuntimeConfig;
-import explorer.core.run.TeardownOutcome;
 import explorer.core.telemetry.MetricSample;
 import explorer.core.telemetry.RunTelemetryEvent;
 import explorer.core.telemetry.TraceContext;
@@ -103,32 +103,32 @@ public final class ExplorerRuntime {
         return currentRuns().activeCount();
     }
 
-    public Optional<TeardownOutcome> runTeardown(Map<String, Object> submittedParams) {
+    public Optional<BaselineOutcome> runBaseline(Map<String, Object> submittedParams) {
         Objects.requireNonNull(submittedParams, "submittedParams");
-        Optional<TeardownCallback> callbackOpt = config.teardownCallback();
+        Optional<BaselineCallback> callbackOpt = config.baselineCallback();
         if (callbackOpt.isEmpty()) {
             return Optional.empty();
         }
-        Map<String, Object> prepared = RunPreparation.prepareTeardownParameters(
+        Map<String, Object> prepared = RunPreparation.prepareBaselineParameters(
                 catalogLoader.loadCatalog(), config, submittedParams);
-        return Optional.of(invokeTeardown(callbackOpt.get(), prepared));
+        return Optional.of(invokeBaseline(callbackOpt.get(), prepared));
     }
 
-    private TeardownOutcome invokeTeardown(TeardownCallback callback, Map<String, Object> prepared) {
+    private BaselineOutcome invokeBaseline(BaselineCallback callback, Map<String, Object> prepared) {
         List<RunEvent.LogLine> logs = Collections.synchronizedList(new ArrayList<>());
         RunContext ctx = RunContext.create(
-                true,
+                false,
                 prepared,
-                (level, logger, msg) -> logs.add(new RunEvent.LogLine("teardown", level, logger, msg, clock.now())));
+                (level, logger, msg) -> logs.add(new RunEvent.LogLine("baseline", level, logger, msg, clock.now())));
         boolean succeeded = true;
         String error = "";
         try {
-            ExplorerContext.runWith(ctx, () -> callback.teardown(ctx));
+            ExplorerContext.runWith(ctx, () -> callback.resetToBaseline(ctx));
         } catch (RuntimeException ex) {
             succeeded = false;
             error = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
         }
-        return new TeardownOutcome(succeeded, ctx.artifacts(), List.copyOf(logs), error);
+        return new BaselineOutcome(succeeded, ctx.artifacts(), List.copyOf(logs), error);
     }
 
     private ActiveRuns currentRuns() {
@@ -165,29 +165,79 @@ public final class ExplorerRuntime {
                 request.teardownEnabled());
         Thread.ofVirtual()
                 .name("explorer-run-" + runId)
-                .start(() -> executeRun(metadata, ready, latch, eventSink));
+                .start(() -> executeRun(metadata, ready, request.resetToBaselineBeforeRun(), latch, eventSink));
     }
 
     private void executeRun(
             RunMetadata metadata,
             RunPreparation.Ready ready,
+            boolean resetToBaselineBeforeRun,
             CancelLatch latch,
             Consumer<RunEvent> downstreamSink) {
         latch.attachCurrentThread();
         Object sinkLock = new Object();
         Consumer<RunEvent> orderedSink = event -> dispatchEvent(metadata.runId(), event, sinkLock, downstreamSink);
-        RunContext runContext = RunContext.create(
-                metadata.teardownEnabled(),
-                ready.resolvedParams(),
-                (level, logger, msg) ->
-                        orderedSink.accept(new RunEvent.LogLine(metadata.runId(), level, logger, msg, clock.now())));
+        RunContext runContext =
+                createRunContext(metadata.runId(), metadata.teardownEnabled(), ready.resolvedParams(), orderedSink);
 
         orderedSink.accept(metadata.toStartedEvent(clock.now()));
 
-        RunExecutionOutcome outcome = invokeRunner(metadata.runId(), ready.slice(), runContext, latch, orderedSink);
+        RunExecutionOutcome outcome = executeWithOptionalBaseline(
+                metadata.runId(), ready, resetToBaselineBeforeRun, runContext, latch, orderedSink);
         RunEvent terminal = buildTerminalEvent(metadata.runId(), outcome, latch, runContext);
         ActiveRuns after = completeRun(metadata.runId(), terminal, sinkLock, downstreamSink);
         emitCompletionTelemetry(metadata, after);
+    }
+
+    private RunContext createRunContext(
+            String runId,
+            boolean teardownEnabled,
+            Map<String, Object> resolvedParams,
+            Consumer<RunEvent> orderedSink) {
+        return RunContext.create(
+                teardownEnabled,
+                resolvedParams,
+                (level, logger, msg) ->
+                        orderedSink.accept(new RunEvent.LogLine(runId, level, logger, msg, clock.now())));
+    }
+
+    private RunExecutionOutcome executeWithOptionalBaseline(
+            String runId,
+            RunPreparation.Ready ready,
+            boolean resetToBaselineBeforeRun,
+            RunContext runContext,
+            CancelLatch latch,
+            Consumer<RunEvent> orderedSink) {
+        if (resetToBaselineBeforeRun && config.baselineCallback().isPresent()) {
+            Optional<RunExecutionOutcome> baselineFailure = convergeBaselineBeforeRun(
+                    runId, config.baselineCallback().get(), ready.resolvedParams(), latch, orderedSink);
+            if (baselineFailure.isPresent()) {
+                return baselineFailure.get();
+            }
+        }
+        return invokeRunner(runId, ready.slice(), runContext, latch, orderedSink);
+    }
+
+    private Optional<RunExecutionOutcome> convergeBaselineBeforeRun(
+            String runId,
+            BaselineCallback callback,
+            Map<String, Object> resolvedParams,
+            CancelLatch latch,
+            Consumer<RunEvent> orderedSink) {
+        if (latch.isCancelled()) {
+            return Optional.of(RunExecutionOutcome.cancelledOutcome("Cancelled before baseline reset"));
+        }
+        RunContext baselineCtx = createRunContext(runId, false, resolvedParams, orderedSink);
+        try {
+            ExplorerContext.runWith(baselineCtx, () -> callback.resetToBaseline(baselineCtx));
+            return Optional.empty();
+        } catch (RuntimeException ex) {
+            if (latch.isCancelled() || Thread.currentThread().isInterrupted()) {
+                return Optional.of(RunExecutionOutcome.cancelledOutcome("Run cancelled during baseline reset"));
+            }
+            String message = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            return Optional.of(RunExecutionOutcome.failedOutcome("Baseline reset failed: " + message));
+        }
     }
 
     private RunExecutionOutcome invokeRunner(

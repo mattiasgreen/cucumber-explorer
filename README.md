@@ -18,7 +18,7 @@ Turn your existing, untouched API-driven Cucumber-JVM suite into a self-service 
 - **Slice any scenario (`1..N`):** Execute a full scenario or stop at any step prefix in memory, with on-the-fly `Examples`, `DataTable`, and `DocString` overrides — without touching a single `.feature` file.
 - **Real state transitions only:** Replay your actual CI step definitions against real services so every exploratory session starts from a valid, production-faithful state.
 - **Instant human handoff:** Capture copyable **Artifact**s (IDs, tokens, emails) and clickable deep links on a structured **Handoff Card**, with **Teardown** disabled by default so created state stays alive to inspect.
-- **Stateless on-demand teardown:** Clean up lingering data for any selected **Profile** or set of identities in one click — with zero server-side databases or TTL sweepers.
+- **Declarative Baseline convergence:** Converge any selected **Profile** or set of identities to a known starting **Baseline** on demand or before a **Run** — idempotent, stateless, and resilient to crashes or manual portal edits.
 - **Zero-invasion, zero-framework retrofit:** Drop `cucumber-explorer` into `src/test/`, add one bridge hook and a 1-line teardown guard, and ship — with zero Spring, Jackson, Servlet, Jetty, Undertow, or Logback lock-in.
 
 ## How It Compares to Other Tools
@@ -35,7 +35,7 @@ Turn your existing, untouched API-driven Cucumber-JVM suite into a self-service 
 
 ## Architecture
 
-- **Tiny zero-dep API (`cucumber-explorer-api`):** Zero transitive dependencies (`ExplorerContext`, `RunContext`, `RunParameter`, `ParameterResolver`, `Profile`, `TeardownCallback`, `Artifact`, `Secret<T>`, `ExplorerLogBridge`). Safe on every CI classpath.
+- **Tiny zero-dep API (`cucumber-explorer-api`):** Zero transitive dependencies (`ExplorerContext`, `RunContext`, `RunParameter`, `ParameterResolver`, `Profile`, `BaselineCallback`, `Artifact`, `Secret<T>`, `ExplorerLogBridge`). Safe on every CI classpath.
 - **Zero-framework engine & UI (`cucumber-explorer`):** Embedded JDK `HttpServer` + virtual threads + SSE live streaming + internal pure-Java JSON codec + Zero-NPM Vanilla ES6 Workbench UI. Zero Spring, Jackson, Servlet, Jetty, Undertow, or Logback runtime dependencies.
 - **Optional Logback bridge (`cucumber-explorer-logback`):** `ExplorerLogbackAppender` streams per-**Run** SLF4J logs with zero overhead when inactive and zero cross-talk between concurrent **Run**s.
 - **Java Compatibility:** Published library modules target **Java 21 LTS** bytecode (`--release 21`) and work with **Cucumber-JVM 7.x** across PicoContainer, `cucumber-spring`, `cucumber-guice`, and no-DI suites.
@@ -184,11 +184,15 @@ public void cleanUpTestData() {
 
 In CI, `isTeardownEnabled()` is always `true`. In the Explorer UI, it defaults to `false` (unchecked) and can be toggled on per **Run**.
 
+#### Why Declarative Baseline Beats Imperative Teardown
+
+Post-**Run** `@After` **Teardown** (`isTeardownEnabled()`) only knows how to dispose of what a single scenario just created — it cannot recover from crashed **Run**s, failed `@After` hooks, or manual edits a tester made in the portal. Instead of maintaining a stateful rollback ledger, Cucumber Explorer models state preparation as **declarative, idempotent Baseline convergence** (`BaselineCallback`): given the selected identities, converge them to a declared starting state (such as zero open loans or claims). You can invoke **Reset to Baseline** anytime on demand, or check **Reset to Baseline before Run** (unchecked by default so you can freely chain scenarios on top of existing state when exploring).
+
 ---
 
 ### Step 4 — Create Your Bootstrap Class (`ExplorerMain.java`)
 
-Add a single `main()` class in `src/test/java/` configuring your `.feature` roots, glue packages, **Run Parameter**s, dynamic `ParameterResolver`s, **Profile**s, and optional stateless `TeardownCallback`:
+Add a single `main()` class in `src/test/java/` configuring your `.feature` roots, glue packages, **Run Parameter**s, dynamic `ParameterResolver`s, **Profile**s, and optional stateless `BaselineCallback`:
 
 ```java
 package com.acme.acceptance;
@@ -262,11 +266,11 @@ public final class ExplorerMain {
                                 "spouseCustomerId", "CUST-QA-1002",
                                 "childId.Alice", "DEP-QA-201")))
 
-                // 6. Optional stateless on-demand Teardown callback (enables "Teardown Now" button)
-                .teardownCallback(ctx -> {
-                    // Delete lingering loans/claims/cases for whatever identities are in ctx
+                // 6. Optional stateless Baseline convergence callback (enables "Reset to Baseline" & pre-run toggle)
+                .baselineCallback(ctx -> {
+                    // Idempotently converge selected identities to Baseline (e.g., zero open loans/claims)
                     // and report a summary back to the UI:
-                    ctx.record("Teardown Summary", "Cleaned test data for selected identities");
+                    ctx.record("Baseline Summary", "Converged selected identities to Baseline");
                 })
 
                 // 7. Optional: set to 1 if your suite uses @DirtiesContext or a static Guice Injector
@@ -412,4 +416,4 @@ docker run --rm -p 8090:8090 -p 8095:8095 \
 2. **Tweak & Pre-Fill:** Override `Scenario Outline` `Examples` columns, add/remove/edit `DataTable` rows (e.g., 1–5 children), edit `DocString` payloads, or click a **Profile** to pre-fill your personal QA roster.
 3. **Run & Inspect:** Click **Run Slice** (with **Teardown** unchecked by default), watch live step progress and per-**Run** logs stream over SSE, and open the target portal directly from the **Handoff Card** (even if a step fails mid-way, partial **Artifact**s and the stack trace are preserved).
 4. **Bookmark & Share:** Use **Copy Shareable URL** to bookmark a setup or paste a reproducible link into Slack/Jira (`SECRET` parameters are never written to the URL).
-5. **Reset Anytime:** Click **Teardown Now** (confirmed via a `<dialog>` showing active non-secret parameters) or use **Recent Runs** (stored locally in your browser, zero secrets) to reload or tear down a prior run.
+5. **Reset to Baseline Anytime:** Click **Reset to Baseline** (confirmed via a `<dialog>` showing active non-secret parameters), optionally check **Reset to Baseline before Run** for a fresh starting state (unchecked by default for exploratory chaining), or use **Recent Runs** (stored locally in your browser, zero secrets) to reload or reset a prior run's identities to **Baseline**.

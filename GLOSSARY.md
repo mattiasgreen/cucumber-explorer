@@ -32,6 +32,10 @@ _Avoid_: Scenario context, world, state bag
 The post-**Run** disposal of test data performed by consumer hooks, enabled by default in CI and disabled by default during exploratory **Run**s so created state remains inspectable.
 _Avoid_: Cleanup, after-hook
 
+**Baseline**:
+A declared, idempotent starting data state (such as zero open loans or claims) to which selected identities can be converged on demand or before a **Run**, independent of prior crashes or manual exploration.
+_Avoid_: Rollback, wipe, clean-slate
+
 **Artifact**:
 A named output (copyable text value or clickable link) recorded by step definitions during a **Run** and displayed on the **Handoff Card**.
 _Avoid_: Output, log, result

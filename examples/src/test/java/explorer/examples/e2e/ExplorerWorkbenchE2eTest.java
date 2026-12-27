@@ -353,19 +353,21 @@ class ExplorerWorkbenchE2eTest {
     }
 
     @Test
-    void onDemandStatelessTeardownAndClientOnlyRecentRunsPersistence() throws Exception {
+    void declarativeBaselineOnDemandPreRunConvergenceAndRecentRunsPersistence() throws Exception {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         try (ExplorerE2eHarness.GuardedSession session = harness.newGuardedSession()) {
             Page page = session.page();
             page.navigate(harness.rootUrl());
             assertThat(page.getByTestId("catalog-count")).hasText("6 / 6");
-            assertThat(page.getByTestId("teardown-now-btn")).isVisible();
+            assertThat(page.getByTestId("baseline-reset-btn")).isVisible();
+            assertThat(page.getByTestId("baseline-before-run-toggle")).isVisible();
+            assertThat(page.getByTestId("baseline-before-run-toggle")).not().isChecked();
 
             // 1. Run Family travel disruption claim with QA profile and teardownEnabled=false + SECRET apiToken.
             selectScenario(page, "Family travel disruption claim with 3 children");
             page.getByTestId("profile-btn-qa-integrated-household-a").click();
             assertThat(page.getByTestId("param-input-customerId")).hasValue("CUST-QA-1001");
-            String secretToken = "E2E_TEARDOWN_SECRET_DO_NOT_LEAK";
+            String secretToken = "E2E_BASELINE_SECRET_DO_NOT_LEAK";
             page.getByTestId("param-input-apiToken").fill(secretToken);
             assertThat(page.getByTestId("teardown-toggle")).not().isChecked();
 
@@ -377,45 +379,73 @@ class ExplorerWorkbenchE2eTest {
             assertNotNull(artifactsText);
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("CLM-\\d+").matcher(artifactsText);
             assertTrue(m.find(), "Expected CLM-* artifact in Handoff Card: " + artifactsText);
-            String claimId = m.group();
+            String firstClaimId = m.group();
 
-            HttpResponse<String> beforeTeardown = http.send(
-                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + claimId))
+            HttpResponse<String> beforeBaseline = http.send(
+                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + firstClaimId))
                             .GET()
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
-            assertTrue(beforeTeardown.statusCode() == 200, "Expected claim to exist before teardown");
+            assertTrue(beforeBaseline.statusCode() == 200, "Expected claim to exist before baseline reset");
 
-            // 2. Click Teardown Now -> confirm native <dialog> shows non-secret params and excludes SECRET.
-            page.getByTestId("teardown-now-btn").click();
-            Locator dialog = page.getByTestId("teardown-dialog");
+            // 2. Check "Reset to Baseline before Run" and run again -> firstClaimId is converged away
+            //    before the new run creates a fresh claim, and baseline convergence logs stream live!
+            page.getByTestId("baseline-before-run-toggle").check();
+            assertThat(page.getByTestId("baseline-before-run-toggle")).isChecked();
+            page.getByTestId("run-slice-btn").click();
+            assertThat(page.getByTestId("run-banner")).containsText("PASSED");
+            assertThat(page.getByTestId("logs-list")).containsText("Baseline convergence completed");
+
+            String secondArtifacts = page.getByTestId("artifacts-list").textContent();
+            assertNotNull(secondArtifacts);
+            java.util.regex.Matcher m2 = java.util.regex.Pattern.compile("CLM-\\d+").matcher(secondArtifacts);
+            assertTrue(m2.find(), "Expected second CLM-* artifact in Handoff Card: " + secondArtifacts);
+            String secondClaimId = m2.group();
+            assertFalse(firstClaimId.equals(secondClaimId), "Expected fresh claim ID after pre-run baseline");
+
+            HttpResponse<String> firstAfterPreRun = http.send(
+                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + firstClaimId))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(firstAfterPreRun.statusCode() == 404, "Expected prior claim to be removed by pre-run baseline");
+            HttpResponse<String> secondAfterPreRun = http.send(
+                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + secondClaimId))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(secondAfterPreRun.statusCode() == 200, "Expected new claim to exist after run");
+
+            // 3. Click Reset to Baseline -> confirm native <dialog> shows non-secret params and excludes SECRET.
+            page.getByTestId("baseline-reset-btn").click();
+            Locator dialog = page.getByTestId("baseline-dialog");
             assertThat(dialog).isVisible();
-            assertThat(page.getByTestId("teardown-dialog-params")).containsText("CUST-QA-1001");
-            String dialogText = page.getByTestId("teardown-dialog-params").textContent();
+            assertThat(page.getByTestId("baseline-dialog-params")).containsText("CUST-QA-1001");
+            String dialogText = page.getByTestId("baseline-dialog-params").textContent();
             assertNotNull(dialogText);
-            assertFalse(dialogText.contains(secretToken), "SECRET value must never appear in teardown dialog");
-            assertFalse(dialogText.contains("apiToken"), "SECRET key must never appear in teardown dialog");
+            assertFalse(dialogText.contains(secretToken), "SECRET value must never appear in baseline dialog");
+            assertFalse(dialogText.contains("apiToken"), "SECRET key must never appear in baseline dialog");
 
-            // 3. Confirm teardown -> verify outcome card + claim deleted from DummyPortalServer.
-            page.getByTestId("teardown-confirm-btn").click();
+            // 4. Confirm Reset to Baseline -> verify outcome card + secondClaimId removed from DummyPortalServer.
+            page.getByTestId("baseline-confirm-btn").click();
             assertThat(dialog).not().isVisible();
-            assertThat(page.getByTestId("teardown-outcome-card")).isVisible();
-            assertThat(page.getByTestId("teardown-banner")).containsText("Teardown SUCCEEDED");
-            assertThat(page.getByTestId("teardown-artifacts-list")).containsText("1 claims");
-            assertThat(page.getByTestId("teardown-logs-list")).containsText("On-demand teardown completed");
+            assertThat(page.getByTestId("baseline-outcome-card")).isVisible();
+            assertThat(page.getByTestId("baseline-banner")).containsText("Baseline Reset SUCCEEDED");
+            assertThat(page.getByTestId("baseline-artifacts-list")).containsText("1 claims");
+            assertThat(page.getByTestId("baseline-logs-list")).containsText("Baseline convergence completed");
 
-            HttpResponse<String> afterTeardown = http.send(
-                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + claimId))
+            HttpResponse<String> afterBaseline = http.send(
+                    HttpRequest.newBuilder(URI.create(harness.portalBaseUrl() + "/api/claims/" + secondClaimId))
                             .GET()
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
-            assertTrue(afterTeardown.statusCode() == 404, "Expected claim to be deleted after teardown");
+            assertTrue(afterBaseline.statusCode() == 404, "Expected claim to be deleted after baseline reset");
 
-            // 4. Reload page -> verify Recent Runs persisted in localStorage with ZERO SECRET leaked.
+            // 5. Reload page -> verify Recent Runs persisted in localStorage with ZERO SECRET leaked.
             page.reload();
             assertThat(page.getByTestId("catalog-count")).hasText("6 / 6");
             assertThat(page.getByTestId("recent-runs-panel")).isVisible();
-            assertThat(page.getByTestId("recent-runs-count")).hasText("1");
+            assertThat(page.getByTestId("recent-runs-count")).hasText("2");
             assertThat(page.getByTestId("recent-runs-list"))
                     .containsText("Family travel disruption claim with 3 children");
 
@@ -426,22 +456,22 @@ class ExplorerWorkbenchE2eTest {
             assertFalse(storedJson.contains(secretToken), "SECRET value must never be persisted to localStorage");
             assertFalse(storedJson.contains("apiToken"), "SECRET key must never be persisted to localStorage");
 
-            // 5. Switch scenario, then click Load from Recent Runs.
+            // 6. Switch scenario, then click Load from Recent Runs.
             selectScenario(page, "Basic greeting workflow");
             page.getByTestId("recent-load-btn").first().click();
             assertThat(page.getByTestId("scenario-title"))
                     .hasText("Family travel disruption claim with 3 children");
             assertThat(page.getByTestId("param-input-customerId")).hasValue("CUST-QA-1001");
 
-            // 6. Trigger Teardown from Recent Runs -> opens <dialog> -> confirm succeeds.
-            page.getByTestId("recent-teardown-btn").first().click();
+            // 7. Trigger Reset Baseline from Recent Runs -> opens <dialog> -> confirm succeeds (idempotent!).
+            page.getByTestId("recent-baseline-btn").first().click();
             assertThat(dialog).isVisible();
-            assertThat(page.getByTestId("teardown-dialog-params")).containsText("CUST-QA-1001");
-            page.getByTestId("teardown-confirm-btn").click();
+            assertThat(page.getByTestId("baseline-dialog-params")).containsText("CUST-QA-1001");
+            page.getByTestId("baseline-confirm-btn").click();
             assertThat(dialog).not().isVisible();
-            assertThat(page.getByTestId("teardown-banner")).containsText("Teardown SUCCEEDED");
+            assertThat(page.getByTestId("baseline-banner")).containsText("Baseline Reset SUCCEEDED");
 
-            // 7. Clear Recent Runs.
+            // 8. Clear Recent Runs.
             page.getByTestId("recent-clear-btn").click();
             assertThat(page.getByTestId("recent-runs-count")).hasText("0");
         }

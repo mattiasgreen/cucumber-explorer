@@ -5,15 +5,15 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Immutable outcome of a stateless on-demand Teardown callback execution.
+ * Immutable outcome of a stateless on-demand Baseline convergence callback execution.
  */
-public record TeardownOutcome(
+public record BaselineOutcome(
         boolean succeeded,
         List<Artifact> artifacts,
         List<RunEvent.LogLine> logs,
         String error) {
 
-    public TeardownOutcome {
+    public BaselineOutcome {
         artifacts = List.copyOf(Objects.requireNonNull(artifacts, "artifacts"));
         logs = List.copyOf(Objects.requireNonNull(logs, "logs"));
         Objects.requireNonNull(error, "error");

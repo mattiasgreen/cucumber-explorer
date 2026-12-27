@@ -5,6 +5,8 @@
 
 import {
   ArtifactItem,
+  BaselineModalState,
+  BaselineOutcomeState,
   CatalogData,
   CatalogScenario,
   ClientError,
@@ -19,8 +21,6 @@ import {
   RunLifecycle,
   StepResult,
   StepRunStatus,
-  TeardownModalState,
-  TeardownOutcomeState,
   VersionInfo,
   failure,
   idleRun,
@@ -93,6 +93,7 @@ export function buildSliceRequestBody(state, includeTeardown) {
   };
   if (includeTeardown) {
     body['teardownEnabled'] = state.teardownEnabled;
+    body['resetToBaselineBeforeRun'] = state.resetToBaselineBeforeRun;
   }
   return body;
 }
@@ -740,6 +741,14 @@ export function step(state, msg) {
       return { state: next, effects: [syncUrlEffect(next)] };
     }
 
+    case 'SET_RESET_BASELINE_BEFORE_RUN': {
+      const enabled = Boolean(msg['enabled']);
+      return {
+        state: /** @type {!Model} */ ({ ...state, resetToBaselineBeforeRun: enabled }),
+        effects: [],
+      };
+    }
+
     case 'PREVIEW_LOADED': {
       const data = /** @type {!PreviewData} */ (msg['data']);
       const nextParams = reconcileParamValues(state.paramValues, data.parameters || []);
@@ -909,9 +918,9 @@ export function step(state, msg) {
       return { state: /** @type {!Model} */ ({ ...state, activeBannerError: null }), effects: [] };
     }
 
-    case 'OPEN_TEARDOWN_MODAL': {
+    case 'OPEN_BASELINE_MODAL': {
       const catalog = getCatalogData(state);
-      if (!catalog || !catalog.teardownSupported || state.teardownOutcome.kind === 'running') {
+      if (!catalog || !catalog.baselineSupported || state.baselineOutcome.kind === 'running') {
         return { state, effects: [] };
       }
       const rawParams = msg['params'];
@@ -920,43 +929,43 @@ export function step(state, msg) {
           ? { .../** @type {!Object<string, *>} */ (rawParams) }
           : { ...state.paramValues };
       const sourceLabel = String(msg['sourceLabel'] || 'Current Workbench Parameters');
-      /** @type {!TeardownModalState} */
+      /** @type {!BaselineModalState} */
       const modal = {
         params,
         displayEntries: buildDisplayEntries(params, getSecretParamNames(state)),
         sourceLabel,
       };
-      return { state: /** @type {!Model} */ ({ ...state, teardownModal: modal }), effects: [] };
+      return { state: /** @type {!Model} */ ({ ...state, baselineModal: modal }), effects: [] };
     }
 
-    case 'CLOSE_TEARDOWN_MODAL': {
-      if (!state.teardownModal) {
+    case 'CLOSE_BASELINE_MODAL': {
+      if (!state.baselineModal) {
         return { state, effects: [] };
       }
-      return { state: /** @type {!Model} */ ({ ...state, teardownModal: null }), effects: [] };
+      return { state: /** @type {!Model} */ ({ ...state, baselineModal: null }), effects: [] };
     }
 
-    case 'CONFIRM_TEARDOWN': {
-      if (!state.teardownModal || state.teardownOutcome.kind === 'running') {
+    case 'CONFIRM_BASELINE': {
+      if (!state.baselineModal || state.baselineOutcome.kind === 'running') {
         return { state, effects: [] };
       }
-      const paramValues = { ...state.teardownModal.params };
-      /** @type {!TeardownOutcomeState} */
+      const paramValues = { ...state.baselineModal.params };
+      /** @type {!BaselineOutcomeState} */
       const runningOutcome = { kind: 'running', error: '', artifacts: [], logs: [] };
       const next = /** @type {!Model} */ ({
         ...state,
-        teardownModal: null,
-        teardownOutcome: runningOutcome,
+        baselineModal: null,
+        baselineOutcome: runningOutcome,
       });
-      return { state: next, effects: [effect('POST_TEARDOWN', { paramValues })] };
+      return { state: next, effects: [effect('POST_BASELINE', { paramValues })] };
     }
 
-    case 'TEARDOWN_SUCCEEDED': {
+    case 'BASELINE_SUCCEEDED': {
       const data = /** @type {!Object<string, *>} */ (msg['data'] || {});
       const status = String(data['status'] || 'SUCCEEDED');
       const succeeded = status === 'SUCCEEDED';
-      const error = String(data['error'] || (succeeded ? '' : 'Teardown failed'));
-      /** @type {!TeardownOutcomeState} */
+      const error = String(data['error'] || (succeeded ? '' : 'Baseline reset failed'));
+      /** @type {!BaselineOutcomeState} */
       const outcome = {
         kind: succeeded ? 'succeeded' : 'failed',
         error,
@@ -966,23 +975,23 @@ export function step(state, msg) {
       return {
         state: /** @type {!Model} */ ({
           ...state,
-          teardownOutcome: outcome,
-          toast: succeeded ? 'Teardown succeeded' : `Teardown failed: ${error}`,
+          baselineOutcome: outcome,
+          toast: succeeded ? 'Baseline reset succeeded' : `Baseline reset failed: ${error}`,
         }),
         effects: [effect('CLEAR_TOAST_DELAYED')],
       };
     }
 
-    case 'TEARDOWN_FAILED': {
-      const err = String(msg['error'] || 'Teardown request failed');
-      /** @type {!TeardownOutcomeState} */
+    case 'BASELINE_FAILED': {
+      const err = String(msg['error'] || 'Baseline reset request failed');
+      /** @type {!BaselineOutcomeState} */
       const outcome = { kind: 'failed', error: err, artifacts: [], logs: [] };
       return {
         state: /** @type {!Model} */ ({
           ...state,
-          teardownOutcome: outcome,
+          baselineOutcome: outcome,
           toast: err,
-          clientErrors: appendClientError(state.clientErrors, 'teardown', err),
+          clientErrors: appendClientError(state.clientErrors, 'baseline', err),
         }),
         effects: [effect('CLEAR_TOAST_DELAYED')],
       };
@@ -1015,9 +1024,9 @@ export function step(state, msg) {
       };
     }
 
-    case 'TEARDOWN_RECENT_RUN': {
+    case 'BASELINE_RECENT_RUN': {
       const catalog = getCatalogData(state);
-      if (!catalog || !catalog.teardownSupported || state.teardownOutcome.kind === 'running') {
+      if (!catalog || !catalog.baselineSupported || state.baselineOutcome.kind === 'running') {
         return { state, effects: [] };
       }
       const runId = String(msg['id'] || '');
@@ -1026,13 +1035,13 @@ export function step(state, msg) {
         return { state, effects: [] };
       }
       const params = { ...matched.paramValues };
-      /** @type {!TeardownModalState} */
+      /** @type {!BaselineModalState} */
       const modal = {
         params,
         displayEntries: buildDisplayEntries(params, getSecretParamNames(state)),
         sourceLabel: `${matched.scenarioName} (Slice 1..${matched.stopAtStep})`,
       };
-      return { state: /** @type {!Model} */ ({ ...state, teardownModal: modal }), effects: [] };
+      return { state: /** @type {!Model} */ ({ ...state, baselineModal: modal }), effects: [] };
     }
 
     case 'CLEAR_RECENT_RUNS': {

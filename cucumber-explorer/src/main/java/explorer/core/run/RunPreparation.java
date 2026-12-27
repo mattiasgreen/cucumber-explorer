@@ -67,7 +67,7 @@ public sealed interface RunPreparation permits RunPreparation.Ready, RunPreparat
         return new Ready(built, valid.resolvedRunValues());
     }
 
-    static Map<String, Object> prepareTeardownParameters(
+    static Map<String, Object> prepareBaselineParameters(
             Catalog catalog, RuntimeConfig config, Map<String, Object> submittedValues) {
         Objects.requireNonNull(catalog, "catalog");
         Objects.requireNonNull(config, "config");
@@ -85,7 +85,7 @@ public sealed interface RunPreparation permits RunPreparation.Ready, RunPreparat
                         scenario.steps()));
             }
         }
-        return ParameterEngine.prepareTeardownParameters(probes, config.resolvers(), submittedValues);
+        return ParameterEngine.prepareBaselineParameters(probes, config.resolvers(), submittedValues);
     }
 
     private static Optional<FeatureEntry> findFeature(Catalog catalog, String featureUri) {

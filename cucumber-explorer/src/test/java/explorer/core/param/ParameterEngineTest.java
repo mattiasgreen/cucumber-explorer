@@ -446,7 +446,7 @@ class ParameterEngineTest {
     }
 
     @Test
-    void prepareTeardownParametersWrapsDeclaredSecretsAndPreservesDynamicParams() {
+    void prepareBaselineParametersWrapsDeclaredSecretsAndPreservesDynamicParams() {
         List<ParameterResolver> resolvers = List.of(
                 RunParameter.string("customerId").global(),
                 RunParameter.secret("apiToken").global());
@@ -457,7 +457,7 @@ class ParameterEngineTest {
         submitted.put("childId.Freja", "DEP-99");
         submitted.put("tags", mutableList);
 
-        Map<String, Object> prepared = ParameterEngine.prepareTeardownParameters(
+        Map<String, Object> prepared = ParameterEngine.prepareBaselineParameters(
                 List.of(sliceWithSteps(List.of())), resolvers, submitted);
 
         assertEquals("CUST-10", prepared.get("customerId"));

@@ -4,9 +4,9 @@ import explorer.core.catalog.Catalog;
 import explorer.core.diagnostics.DiagnosticSnapshot;
 import explorer.core.json.JsonCodec;
 import explorer.core.json.JsonValue;
+import explorer.core.run.BaselineOutcome;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunSubmission;
-import explorer.core.run.TeardownOutcome;
 import explorer.core.wire.ApiPayloads;
 import explorer.core.wire.RouterConfig;
 import explorer.shell.CatalogLoader;
@@ -147,8 +147,8 @@ public final class ApiRouter {
         if ("/api/runs".equals(path)) {
             return handleStartRun(body);
         }
-        if ("/api/teardown".equals(path)) {
-            return handleTeardown(body);
+        if ("/api/baseline".equals(path)) {
+            return handleBaseline(body);
         }
         if (path.startsWith(RUNS_PREFIX) && path.endsWith(CANCEL_SUFFIX)) {
             return handleCancelRun(path);
@@ -163,7 +163,7 @@ public final class ApiRouter {
         Catalog catalog = catalogLoader.loadCatalog();
         return json(
                 200,
-                ApiPayloads.catalogJson(catalog, config.profileCatalog().profiles(), config.teardownSupported()));
+                ApiPayloads.catalogJson(catalog, config.profileCatalog().profiles(), config.baselineSupported()));
     }
 
     private RouteOutcome handleDiagnostics() {
@@ -217,22 +217,22 @@ public final class ApiRouter {
         return json(cancelled ? 200 : 404, ApiPayloads.cancelJson(runId, cancelled));
     }
 
-    private RouteOutcome handleTeardown(String body) {
-        if (!config.teardownSupported()) {
-            return json(404, ApiPayloads.errorJson("Teardown callback is not configured"));
+    private RouteOutcome handleBaseline(String body) {
+        if (!config.baselineSupported()) {
+            return json(404, ApiPayloads.errorJson("Baseline callback is not configured"));
         }
-        ApiPayloads.TeardownParseOutcome parsed = ApiPayloads.parseTeardownRequest(body);
-        if (parsed instanceof ApiPayloads.TeardownParseOutcome.Invalid invalid) {
+        ApiPayloads.BaselineParseOutcome parsed = ApiPayloads.parseBaselineRequest(body);
+        if (parsed instanceof ApiPayloads.BaselineParseOutcome.Invalid invalid) {
             return json(400, ApiPayloads.errorJson(invalid.error()));
         }
-        ApiPayloads.TeardownParseOutcome.Parsed req = (ApiPayloads.TeardownParseOutcome.Parsed) parsed;
-        Optional<TeardownOutcome> outcomeOpt = runtime.runTeardown(req.paramValues());
+        ApiPayloads.BaselineParseOutcome.Parsed req = (ApiPayloads.BaselineParseOutcome.Parsed) parsed;
+        Optional<BaselineOutcome> outcomeOpt = runtime.runBaseline(req.paramValues());
         if (outcomeOpt.isEmpty()) {
-            return json(404, ApiPayloads.errorJson("Teardown callback is not configured"));
+            return json(404, ApiPayloads.errorJson("Baseline callback is not configured"));
         }
-        TeardownOutcome outcome = outcomeOpt.get();
-        flightRecorder.record("teardown", "On-demand teardown " + outcome.status(), outcome.error());
-        return json(200, ApiPayloads.teardownOutcomeJson(outcome));
+        BaselineOutcome outcome = outcomeOpt.get();
+        flightRecorder.record("baseline", "On-demand baseline reset " + outcome.status(), outcome.error());
+        return json(200, ApiPayloads.baselineOutcomeJson(outcome));
     }
 
     private RouteOutcome handleStaticAsset(String path) {

@@ -29,10 +29,10 @@ import explorer.core.param.ParameterEngine;
 import explorer.core.param.ParameterProjection;
 import explorer.core.param.ProjectedParameter;
 import explorer.core.param.ValidationOutcome;
+import explorer.core.run.BaselineOutcome;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunRejection;
 import explorer.core.run.RunRequest;
-import explorer.core.run.TeardownOutcome;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -60,15 +60,15 @@ public final class ApiPayloads {
         record Invalid(String error) implements RunParseOutcome {}
     }
 
-    public sealed interface TeardownParseOutcome
-            permits TeardownParseOutcome.Parsed, TeardownParseOutcome.Invalid {
-        record Parsed(Map<String, Object> paramValues) implements TeardownParseOutcome {
+    public sealed interface BaselineParseOutcome
+            permits BaselineParseOutcome.Parsed, BaselineParseOutcome.Invalid {
+        record Parsed(Map<String, Object> paramValues) implements BaselineParseOutcome {
             public Parsed {
                 paramValues = Collections.unmodifiableMap(new LinkedHashMap<>(paramValues));
             }
         }
 
-        record Invalid(String error) implements TeardownParseOutcome {}
+        record Invalid(String error) implements BaselineParseOutcome {}
     }
 
     public static JsonObject healthJson() {
@@ -89,12 +89,12 @@ public final class ApiPayloads {
         return catalogJson(catalog, profiles, false);
     }
 
-    public static JsonObject catalogJson(Catalog catalog, List<Profile> profiles, boolean teardownSupported) {
+    public static JsonObject catalogJson(Catalog catalog, List<Profile> profiles, boolean baselineSupported) {
         Map<String, JsonValue> fields = new LinkedHashMap<>();
         fields.put("features", mapArray(catalog.features(), ApiPayloads::featureJson));
         fields.put("parseErrors", mapArray(catalog.parseErrors(), ApiPayloads::parseErrorJson));
         fields.put("profiles", mapArray(profiles, ApiPayloads::profileJson));
-        fields.put("teardownSupported", JsonBoolean.of(teardownSupported));
+        fields.put("baselineSupported", JsonBoolean.of(baselineSupported));
         return new JsonObject(fields);
     }
 
@@ -132,20 +132,20 @@ public final class ApiPayloads {
         return ApiRequestParsers.parseRunRequest(rawBody, catalog);
     }
 
-    public static TeardownParseOutcome parseTeardownRequest(String rawBody) {
-        return ApiRequestParsers.parseTeardownRequest(rawBody);
+    public static BaselineParseOutcome parseBaselineRequest(String rawBody) {
+        return ApiRequestParsers.parseBaselineRequest(rawBody);
     }
 
-    public static JsonObject teardownOutcomeJson(TeardownOutcome outcome) {
+    public static JsonObject baselineOutcomeJson(BaselineOutcome outcome) {
         Map<String, JsonValue> fields = new LinkedHashMap<>();
         fields.put("status", str(outcome.status()));
         fields.put("artifacts", artifactsJson(outcome.artifacts()));
-        fields.put("logs", mapArray(outcome.logs(), ApiPayloads::teardownLogJson));
+        fields.put("logs", mapArray(outcome.logs(), ApiPayloads::baselineLogJson));
         fields.put("error", str(outcome.error()));
         return new JsonObject(fields);
     }
 
-    private static JsonObject teardownLogJson(RunEvent.LogLine logLine) {
+    private static JsonObject baselineLogJson(RunEvent.LogLine logLine) {
         Map<String, JsonValue> fields = new LinkedHashMap<>();
         fields.put("timestamp", str(logLine.timestamp().toString()));
         fields.put("level", str(logLine.level()));

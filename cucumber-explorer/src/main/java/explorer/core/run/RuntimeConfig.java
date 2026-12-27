@@ -1,8 +1,8 @@
 package explorer.core.run;
 
+import explorer.api.BaselineCallback;
 import explorer.api.ParameterResolver;
 import explorer.api.ParameterValidator;
-import explorer.api.TeardownCallback;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -15,7 +15,7 @@ public record RuntimeConfig(
         List<ParameterResolver> resolvers,
         List<ParameterValidator> validators,
         int maxConcurrentRuns,
-        Optional<TeardownCallback> teardownCallback) {
+        Optional<BaselineCallback> baselineCallback) {
 
     public static final int DEFAULT_MAX_CONCURRENT_RUNS = 4;
 
@@ -26,7 +26,7 @@ public record RuntimeConfig(
         if (maxConcurrentRuns < 1) {
             throw new IllegalArgumentException("maxConcurrentRuns must be >= 1, got " + maxConcurrentRuns);
         }
-        Objects.requireNonNull(teardownCallback, "teardownCallback");
+        Objects.requireNonNull(baselineCallback, "baselineCallback");
     }
 
     public RuntimeConfig(
@@ -37,8 +37,8 @@ public record RuntimeConfig(
         this(gluePaths, resolvers, validators, maxConcurrentRuns, Optional.empty());
     }
 
-    public boolean teardownSupported() {
-        return teardownCallback.isPresent();
+    public boolean baselineSupported() {
+        return baselineCallback.isPresent();
     }
 
     public static RuntimeConfig of(List<String> gluePaths) {

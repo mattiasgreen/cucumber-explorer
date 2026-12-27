@@ -19,7 +19,7 @@ public record RouterConfig(
         Objects.requireNonNull(securityPolicy, "securityPolicy");
     }
 
-    public boolean teardownSupported() {
-        return runtimeConfig.teardownSupported();
+    public boolean baselineSupported() {
+        return runtimeConfig.baselineSupported();
     }
 }

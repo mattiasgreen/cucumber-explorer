@@ -301,15 +301,15 @@ public final class PortalStore {
         return claim != null;
     }
 
-    public record TeardownCounts(int removedLoans, int removedClaims) {}
+    public record BaselineCounts(int removedLoans, int removedClaims) {}
 
-    public TeardownCounts teardownByIdentities(Set<String> identities) {
+    public BaselineCounts resetToBaseline(Set<String> identities) {
         Set<String> normalized = identities.stream()
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .collect(Collectors.toSet());
         if (normalized.isEmpty()) {
-            return new TeardownCounts(0, 0);
+            return new BaselineCounts(0, 0);
         }
         int removedLoans = 0;
         for (LoanRecord loan : List.copyOf(loans.values())) {
@@ -330,6 +330,6 @@ public final class PortalStore {
                 removedClaims++;
             }
         }
-        return new TeardownCounts(removedLoans, removedClaims);
+        return new BaselineCounts(removedLoans, removedClaims);
     }
 }

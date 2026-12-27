@@ -9,6 +9,8 @@ import explorer.api.ExplorerLogBridge;
 import explorer.api.RunParameter;
 import explorer.api.Secret;
 import explorer.core.catalog.FeatureText;
+import explorer.core.catalog.SliceOverrides;
+import explorer.core.run.BaselineOutcome;
 import explorer.core.run.RunEvent;
 import explorer.core.run.RunExecutionOutcome;
 import explorer.core.run.RunRejection;
@@ -16,7 +18,6 @@ import explorer.core.run.RunRequest;
 import explorer.core.run.RunState;
 import explorer.core.run.RunSubmission;
 import explorer.core.run.RuntimeConfig;
-import explorer.core.run.TeardownOutcome;
 import explorer.core.run.StepStatus;
 import explorer.core.telemetry.MetricSample;
 import explorer.core.telemetry.RunTelemetryEvent;
@@ -280,14 +281,14 @@ class ExplorerRuntimeTest {
     }
 
     @Test
-    void runTeardownReturnsEmptyWhenUnconfiguredAndExecutesWithSecretsArtifactsAndLogsWhenConfigured() {
+    void runBaselineReturnsEmptyWhenUnconfiguredAndExecutesWithSecretsArtifactsAndLogsWhenConfigured() {
         ManualClock clock = new ManualClock(Instant.parse("2026-01-01T10:00:00Z"));
         CatalogLoader loader = new CatalogLoader(inMemoryFeature("features/loan.feature", SAMPLE_FEATURE));
         CucumberRunnerPort noopRunner = (runId, slice, ctx, glue, sink) -> RunExecutionOutcome.passedOutcome();
 
         ExplorerRuntime unconfigured = new ExplorerRuntime(
                 loader, noopRunner, clock, new NoOpTelemetry(), RuntimeConfig.of(List.of("demo.glue")));
-        assertTrue(unconfigured.runTeardown(Map.of("customerId", "CUST-1")).isEmpty());
+        assertTrue(unconfigured.runBaseline(Map.of("customerId", "CUST-1")).isEmpty());
 
         RuntimeConfig configured = new RuntimeConfig(
                 List.of("demo.glue"),
@@ -295,16 +296,16 @@ class ExplorerRuntimeTest {
                 List.of(),
                 4,
                 java.util.Optional.of(ctx -> {
-                    assertTrue(ctx.isTeardownEnabled());
+                    assertFalse(ctx.isTeardownEnabled());
                     String cust = ctx.stringParam("customerId", "");
                     String token = ctx.secretParam("apiToken").map(Secret::reveal).orElse("");
                     ctx.log("Direct log for " + cust);
-                    ExplorerLogBridge.emit("INFO", "teardown.bridge", "Bridge log tokenLen=" + token.length());
-                    ctx.record("Teardown Summary", "Removed data for " + cust);
+                    ExplorerLogBridge.emit("INFO", "baseline.bridge", "Bridge log tokenLen=" + token.length());
+                    ctx.record("Baseline Summary", "Converged data for " + cust);
                 }));
         ExplorerRuntime runtime = new ExplorerRuntime(loader, noopRunner, clock, new NoOpTelemetry(), configured);
 
-        TeardownOutcome ok = runtime.runTeardown(Map.of("customerId", "CUST-42", "apiToken", "tok-secret"))
+        BaselineOutcome ok = runtime.runBaseline(Map.of("customerId", "CUST-42", "apiToken", "tok-secret"))
                 .orElseThrow();
         assertTrue(ok.succeeded());
         assertEquals("SUCCEEDED", ok.status());
@@ -324,11 +325,98 @@ class ExplorerRuntimeTest {
                     throw new IllegalStateException("Portal 503");
                 }));
         ExplorerRuntime failingRuntime = new ExplorerRuntime(loader, noopRunner, clock, new NoOpTelemetry(), failing);
-        TeardownOutcome failed = failingRuntime.runTeardown(Map.of()).orElseThrow();
+        BaselineOutcome failed = failingRuntime.runBaseline(Map.of()).orElseThrow();
         assertFalse(failed.succeeded());
         assertEquals("FAILED", failed.status());
         assertEquals("Portal 503", failed.error());
         assertEquals(1, failed.logs().size());
+    }
+
+    @Test
+    void resetToBaselineBeforeRunConvergesBeforeCucumberStreamsLogsAndAbortsOnFailure() throws Exception {
+        ManualClock clock = new ManualClock(Instant.parse("2026-01-01T10:00:00Z"));
+        CatalogLoader loader = new CatalogLoader(inMemoryFeature("features/loan.feature", SAMPLE_FEATURE));
+        List<String> order = new CopyOnWriteArrayList<>();
+
+        RuntimeConfig okConfig = new RuntimeConfig(
+                List.of("demo.glue"),
+                List.of(RunParameter.string("customerId").global()),
+                List.of(),
+                4,
+                java.util.Optional.of(ctx -> {
+                    order.add("baseline:" + ctx.stringParam("customerId", ""));
+                    ctx.log("Converging baseline for " + ctx.stringParam("customerId", ""));
+                }));
+        CucumberRunnerPort trackingRunner = (runId, slice, ctx, glue, sink) -> {
+            order.add("cucumber");
+            return RunExecutionOutcome.passedOutcome();
+        };
+        ExplorerRuntime runtime = new ExplorerRuntime(loader, trackingRunner, clock, new NoOpTelemetry(), okConfig);
+
+        // 1. Default resetToBaselineBeforeRun=false skips baseline convergence
+        CountDownLatch skippedDone = new CountDownLatch(1);
+        runtime.startRun(
+                RunRequest.exploratory("features/loan.feature", 0, 1, Map.of("customerId", "CUST-1")),
+                ev -> {
+                    if (ev instanceof RunEvent.RunFinished) {
+                        skippedDone.countDown();
+                    }
+                });
+        assertTrue(skippedDone.await(5, TimeUnit.SECONDS));
+        assertEquals(List.of("cucumber"), order);
+        order.clear();
+
+        // 2. resetToBaselineBeforeRun=true runs baseline before Cucumber and streams log_line events
+        CountDownLatch withBaselineDone = new CountDownLatch(1);
+        List<RunEvent> okEvents = new CopyOnWriteArrayList<>();
+        runtime.startRun(
+                new RunRequest(
+                        "features/loan.feature",
+                        0,
+                        1,
+                        SliceOverrides.none(),
+                        Map.of("customerId", "CUST-2"),
+                        false,
+                        true),
+                ev -> {
+                    okEvents.add(ev);
+                    if (ev instanceof RunEvent.RunFinished) {
+                        withBaselineDone.countDown();
+                    }
+                });
+        assertTrue(withBaselineDone.await(5, TimeUnit.SECONDS));
+        assertEquals(List.of("baseline:CUST-2", "cucumber"), order);
+        assertTrue(okEvents.stream()
+                .anyMatch(e -> e instanceof RunEvent.LogLine ll && ll.message().contains("Converging baseline for CUST-2")));
+
+        // 3. When baseline throws, run aborts cleanly as FAILED without invoking Cucumber
+        CucumberRunnerPort failIfCalled = (runId, slice, ctx, glue, sink) -> {
+            throw new AssertionError("Cucumber runner must not execute when baseline convergence fails");
+        };
+        RuntimeConfig failingConfig = new RuntimeConfig(
+                List.of("demo.glue"),
+                List.of(),
+                List.of(),
+                4,
+                java.util.Optional.of(ctx -> {
+                    ctx.log("Starting baseline reset");
+                    throw new IllegalStateException("Baseline backend down");
+                }));
+        ExplorerRuntime failingRuntime =
+                new ExplorerRuntime(loader, failIfCalled, clock, new NoOpTelemetry(), failingConfig);
+        CountDownLatch failDone = new CountDownLatch(1);
+        AtomicReference<RunEvent.RunFinished> failTerminal = new AtomicReference<>();
+        failingRuntime.startRun(
+                new RunRequest("features/loan.feature", 0, 1, SliceOverrides.none(), Map.of(), false, true),
+                ev -> {
+                    if (ev instanceof RunEvent.RunFinished rf) {
+                        failTerminal.set(rf);
+                        failDone.countDown();
+                    }
+                });
+        assertTrue(failDone.await(5, TimeUnit.SECONDS));
+        assertFalse(failTerminal.get().passed());
+        assertTrue(failTerminal.get().errorMessage().contains("Baseline backend down"));
     }
 
     private static FeatureSource inMemoryFeature(String uri, String gherkin) {

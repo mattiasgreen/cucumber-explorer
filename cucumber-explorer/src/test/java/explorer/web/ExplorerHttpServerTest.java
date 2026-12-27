@@ -287,7 +287,7 @@ class ExplorerHttpServerTest {
     }
 
     @Test
-    void servesTeardownEndpointOverRealHttpWhenConfigured() throws Exception {
+    void servesBaselineEndpointOverRealHttpWhenConfigured() throws Exception {
         Path featureFile = tempDir.resolve("onboarding.feature");
         Files.writeString(featureFile, FEATURE_CONTENT, StandardCharsets.UTF_8);
 
@@ -296,10 +296,10 @@ class ExplorerHttpServerTest {
                 .features(tempDir.toString())
                 .glue("explorer.platform.testglue")
                 .parameter(RunParameter.secret("apiToken").build())
-                .teardownCallback(ctx -> {
+                .baselineCallback(ctx -> {
                     String cust = ctx.stringParam("customerId", "unknown");
-                    ctx.log("HTTP teardown for " + cust);
-                    ctx.record("Teardown Summary", "Deleted records for " + cust);
+                    ctx.log("HTTP baseline reset for " + cust);
+                    ctx.record("Baseline Summary", "Converged records for " + cust);
                 })
                 .port(0)
                 .telemetry(new NoOpTelemetry())
@@ -309,18 +309,18 @@ class ExplorerHttpServerTest {
                     HttpRequest.newBuilder(URI.create(explorer.baseUrl() + "/api/catalog")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, catalog.statusCode());
-            assertTrue(catalog.body().contains("\"teardownSupported\":true"));
+            assertTrue(catalog.body().contains("\"baselineSupported\":true"));
 
-            HttpResponse<String> teardown = client.send(
-                    HttpRequest.newBuilder(URI.create(explorer.baseUrl() + "/api/teardown"))
+            HttpResponse<String> baseline = client.send(
+                    HttpRequest.newBuilder(URI.create(explorer.baseUrl() + "/api/baseline"))
                             .POST(HttpRequest.BodyPublishers.ofString(
                                     "{\"paramValues\":{\"customerId\":\"CUST-HTTP-1\",\"apiToken\":\"raw-secret\"}}"))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, teardown.statusCode());
-            assertTrue(teardown.body().contains("\"status\":\"SUCCEEDED\""));
-            assertTrue(teardown.body().contains("Deleted records for CUST-HTTP-1"));
-            assertFalse(teardown.body().contains("raw-secret"));
+            assertEquals(200, baseline.statusCode());
+            assertTrue(baseline.body().contains("\"status\":\"SUCCEEDED\""));
+            assertTrue(baseline.body().contains("Converged records for CUST-HTTP-1"));
+            assertFalse(baseline.body().contains("raw-secret"));
         }
     }
 
