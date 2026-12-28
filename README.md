@@ -1,24 +1,35 @@
 # Cucumber Explorer
 
-A reusable Cucumber-JVM exploratory testing workbench that replays untouched API-driven Gherkin scenarios — full or partial **Slice**s (`1..N`) — to build valid application state for human exploration.
+A reusable Cucumber-JVM workbench that turns your untouched, API-driven Gherkin scenarios — full or partial **Slice**s (`1..N`) — into an interactive **Domain Playground** for exploratory testing, live demos, onboarding, end-user training, and UX reviews.
 
 ## The Problem
 
-Modern engineering teams often have fast, reliable API-driven Cucumber-JVM suites running in CI — yet manual exploratory testing, bug reproduction, and QA sign-off remain painfully disconnected:
+Modern engineering teams invest heavily in fast, reliable API-driven Cucumber-JVM suites running in CI — yet that investment stays locked inside JUnit logs while the rest of the organization struggles with state setup:
 
-- **Tedious manual setup:** Reaching step 9 of an order lifecycle or step 5 of a multi-step onboarding flow by hand eats up exploratory time before the actual investigation even begins.
+- **Tedious manual setup:** Reaching step 9 of an order lifecycle or step 5 of a multi-step onboarding flow by hand eats up exploratory, demo, and training time before the real work even begins.
 - **Drifting sidecar collections:** Maintaining separate Postman or Bruno collections for QA setup inevitably drifts out of sync with production APIs and CI suites.
 - **Impossible states:** Raw database seeding or ad-hoc mocking bypasses real domain validation and service boundaries, creating brittle or impossible states that hide real defects.
+- **Stale docs & fragile training sandboxes:** Onboarding wikis go out of date, sprint demos break when someone touches a shared demo account, and trainers spend hours hand-staging practice cases for new support agents or operations staff.
 - **High-friction retrofits:** Most test platforms fail in mature Cucumber-JVM codebases because they demand editing `.feature` files, rewriting step definitions, adopting a new DSL, or pulling Spring Boot, Jackson, or Servlet containers onto a delicate test classpath.
 
-## Our Mission
+## Our Mission: One Living Specification, Six Uses
 
-Turn your existing, untouched API-driven Cucumber-JVM suite into a self-service exploratory state workbench:
+Multiply the ROI of your existing, untouched Cucumber-JVM suite by making every scenario a reusable, 1-click state builder across the entire organization:
+
+| Use Case | How Teams Use Cucumber Explorer |
+| --- | --- |
+| **CI Regression Automation** | Keep running the exact same untouched `.feature` files and step definitions in JUnit/CI (`ExplorerContext` is a zero-cost no-op in CI). |
+| **Exploratory QA & Bug Repro** | Reset to **Baseline**, run **Slice `1..N`** (e.g., before payment or after support reply), tweak `Examples`/`DataTable`/`DocString` inputs, inspect real state via the **Handoff Card**, and paste a shareable repro URL into Jira or Slack. |
+| **Live Sprint Demos** | Stage realistic, production-faithful demo cases in seconds right before a stakeholder review — no more fragile, hand-prepped demo accounts. |
+| **Onboarding & Domain Education** | New engineers, testers, and PMs browse the living **Catalog**, stop at steps `1..3`, `1..5`, `1..8`, inspect real API/SLF4J logs and UI state at each milestone, and learn complex multi-service workflows hands-on. |
+| **End-User & Operations Training** | Embed deep-linked Cucumber Explorer URLs directly in training guides (*"Click here to stage a 3-child claim awaiting receipt review"*) so trainees spin up realistic mid-workflow cases on their own training identities and **manually complete the remaining steps in the real UI**. |
+| **UX & Design Reviews** | Designers trigger exact edge-case states (1 vs. 5 insured children, awaiting spouse co-signature, partial failure) and review the real UI directly without asking backend developers to hack database rows. |
+
+All built on four core principles:
 
 - **Slice any scenario (`1..N`):** Execute a full scenario or stop at any step prefix in memory, with on-the-fly `Examples`, `DataTable`, and `DocString` overrides — without touching a single `.feature` file.
-- **Real state transitions only:** Replay your actual CI step definitions against real services so every exploratory session starts from a valid, production-faithful state.
-- **Instant human handoff:** Capture copyable **Artifact**s (IDs, tokens, emails) and clickable deep links on a structured **Handoff Card**, with **Teardown** disabled by default so created state stays alive to inspect.
-- **Declarative Baseline convergence:** Converge any selected **Profile** or set of identities to a known starting **Baseline** on demand or before a **Run** — idempotent, stateless, and resilient to crashes or manual portal edits.
+- **Real state transitions only:** Replay your actual CI step definitions against real services so every session starts from a valid, production-faithful state.
+- **URL-addressable & stateless:** Every scenario, stop step `N`, and non-secret parameter lives in the URL — bookmarkable and embeddable in onboarding wikis, training manuals, and bug tickets, backed by declarative **Baseline** convergence instead of stateful server ledgers.
 - **Zero-invasion, zero-framework retrofit:** Drop `cucumber-explorer` into `src/test/`, add one bridge hook and a 1-line teardown guard, and ship — with zero Spring, Jackson, Servlet, Jetty, Undertow, or Logback lock-in.
 
 ## How It Compares to Other Tools
@@ -450,5 +461,16 @@ docker run --rm -p 8090:8090 -p 8095:8095 \
 1. **Find & Slice:** Search the **Catalog** by name or `@tag`, select a scenario, and click any step `1..N` to set the stop boundary (previewing the synthesized in-memory `.feature` **Slice** live).
 2. **Tweak & Pre-Fill:** Override `Scenario Outline` `Examples` columns, add/remove/edit `DataTable` rows (e.g., 1–5 children), edit `DocString` payloads, or click a **Profile** to pre-fill your personal QA roster.
 3. **Run & Inspect:** Click **Run Slice** (with **Teardown** unchecked by default), watch live step progress and per-**Run** logs stream over SSE, and open the target portal directly from the **Handoff Card** (even if a step fails mid-way, partial **Artifact**s and the stack trace are preserved).
-4. **Bookmark & Share:** Use **Copy Shareable URL** to bookmark a setup or paste a reproducible link into Slack/Jira (`SECRET` parameters are never written to the URL).
+4. **Bookmark & Share:** Use **Copy Shareable URL** to bookmark a setup or embed a 1-click link in onboarding docs, training guides, or Jira tickets (`SECRET` parameters are never written to the URL).
 5. **Reset to Baseline Anytime:** Click **Reset to Baseline** (confirmed via a `<dialog>` showing active non-secret parameters), optionally check **Reset to Baseline before Run** for a fresh starting state (unchecked by default for exploratory chaining), or use **Recent Runs** (stored locally in your browser, zero secrets) to reload or reset a prior run's identities to **Baseline**.
+
+---
+
+## Roadmap
+
+Capabilities intentionally deferred beyond v1 to keep the core lean and stateless:
+
+- **Run Chaining & Export Chain as `.feature`:** Chain multiple exploratory **Run**s on the same identities (without resetting to **Baseline**) to probe longitudinal cross-lifecycle bugs, then export the recorded chain as a ready-to-commit Gherkin regression scenario.
+- **Rich Gherkin Narrative Rendering:** Render multi-line Markdown descriptions on `Feature`, `Rule`, and `Scenario` blocks inside the Workbench UI so scenarios double as interactive onboarding lessons and end-user training guides.
+- **Opt-In `@RequiresParameter` Step-Def Discovery:** Co-located Java annotations on step definitions as an optional complement to AST-only `ParameterResolver`.
+- **Inline Step-Text Overrides:** Safe editing of inline step arguments beyond `Examples`, `DataTable`, and `DocString`.
